@@ -223,7 +223,9 @@ artist, version descriptor, and runtime — and the result routes three ways:
 **Nothing is ever silently dropped.** Inspect the middle bucket with `difmsync
 review`; `difmsync review --approve=<track-id>` adds the best candidate
 (`--candidate=N` picks a different one), and `--reject` closes the item without
-adding.
+adding. When none of the candidates is right — or the like went unmatched
+entirely — find the track on Spotify yourself and pass its share link:
+`difmsync review --approve=<track-id> --spotify=https://open.spotify.com/track/…`.
 
 Two details carry most of the weight. **Runtime** is the strongest signal
 available — an extended mix and a radio edit of the same track differ by

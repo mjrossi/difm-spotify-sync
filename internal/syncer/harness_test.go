@@ -93,8 +93,10 @@ type harness struct {
 	Logs *bytes.Buffer
 
 	// Knobs the tests flip.
-	inPlaylist       []string
-	searchResult     map[string][]spotifyTrack
+	inPlaylist   []string
+	searchResult map[string][]spotifyTrack
+	// tracks answers GET /tracks/{id}; an id not in it is a 404.
+	tracks           map[string]spotifyTrack
 	failAdd          bool
 	failSearch       map[string]bool
 	rateLimitSearch  bool
@@ -147,6 +149,7 @@ func newHarness(t *testing.T, likes []like) *harness {
 
 	h := &harness{
 		searchResult: map[string][]spotifyTrack{},
+		tracks:       map[string]spotifyTrack{},
 		failSearch:   map[string]bool{},
 		Logs:         &bytes.Buffer{},
 	}
@@ -204,6 +207,14 @@ func newHarness(t *testing.T, likes []like) *harness {
 				items = append(items, hit.json())
 			}
 			_, _ = io.WriteString(w, `{"tracks":{"items":[`+strings.Join(items, ",")+`]}}`)
+
+		case strings.HasPrefix(r.URL.Path, "/tracks/"):
+			tr, ok := h.tracks[strings.TrimPrefix(r.URL.Path, "/tracks/")]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = io.WriteString(w, tr.json())
 
 		case strings.HasSuffix(r.URL.Path, "/items") && r.Method == http.MethodGet:
 			if h.failPlaylistRead {

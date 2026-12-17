@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/mjrossi/difm-spotify-sync/internal/store/sqlite"
 	"github.com/mjrossi/difm-spotify-sync/internal/syncer"
+	"github.com/mjrossi/difm-spotify-sync/pkg/match"
 	"github.com/mjrossi/difm-spotify-sync/pkg/spotify"
 )
 
@@ -22,6 +24,10 @@ func reviewCommand() *cli.Command {
 			limitFlag(50, "how many queue items to show"),
 			&cli.IntFlag{Name: "approve", Usage: "approve a DI.fm track id: add its candidate to the playlist"},
 			&cli.IntFlag{Name: "candidate", Value: 1, Usage: "which candidate to approve, 1-based (see --approve)"},
+			&cli.StringFlag{
+				Name:  "spotify",
+				Usage: "with --approve: add this track instead of a candidate (share link, spotify:track: URI or id)",
+			},
 			&cli.IntFlag{Name: "reject", Usage: "mark a DI.fm track id rejected"},
 			jsonFlag("emit JSON instead of a table"),
 		},
@@ -67,6 +73,9 @@ func reviewCommand() *cli.Command {
 						fmt.Printf("      %d. %.3f  %s — %s  (%ds)  %s\n",
 							i+1, cand.Score, cand.Artist, cand.Title, cand.DurationSec, cand.Why)
 					}
+					if len(it.Candidates) == 0 && it.Reason != sqlite.ReasonSkipped {
+						fmt.Printf("      no candidates; if it is on Spotify: --approve=%d --spotify=<link>\n", it.DifmTrackID)
+					}
 					if it.DetailsURL != "" {
 						fmt.Printf("    %s\n", it.DetailsURL)
 					}
@@ -91,21 +100,38 @@ func approveReview(ctx context.Context, c *cli.Command, store *sqlite.Store,
 		return fmt.Errorf("approving adds to Spotify, so credentials are needed: %w", err)
 	}
 
+	// Parsed before anything else is read, so a mistyped link fails on
+	// its own terms rather than after a database read and a token refresh.
+	var linkedID string
+	if c.IsSet("spotify") {
+		if c.IsSet("candidate") {
+			return errors.New("--spotify and --candidate both choose the track to add; pass one")
+		}
+		id, err := spotify.ParseTrackID(c.String("spotify"))
+		if err != nil {
+			return fmt.Errorf("--spotify: %w", err)
+		}
+		linkedID = id
+	}
+
 	item, err := store.GetReviewItem(ctx, account.ID, trackID)
 	if err != nil {
 		return fmt.Errorf("no queued track with DI.fm id %d: %w", trackID, err)
 	}
-	if len(item.Candidates) == 0 {
-		return fmt.Errorf("track %d has no candidates to approve (reason=%s); "+
-			"nothing on Spotify was matched to it", trackID, item.Reason)
-	}
 
-	n := c.Int("candidate")
-	if n < 1 || n > len(item.Candidates) {
-		return fmt.Errorf("--candidate=%d out of range; track %d has %d candidate(s)",
-			n, trackID, len(item.Candidates))
+	var chosen match.Scored
+	if linkedID == "" {
+		if len(item.Candidates) == 0 {
+			return fmt.Errorf("track %d has no candidates to approve (reason=%s); "+
+				"find it on Spotify and pass its link with --spotify", trackID, item.Reason)
+		}
+		n := c.Int("candidate")
+		if n < 1 || n > len(item.Candidates) {
+			return fmt.Errorf("--candidate=%d out of range; track %d has %d candidate(s)",
+				n, trackID, len(item.Candidates))
+		}
+		chosen = item.Candidates[n-1]
 	}
-	chosen := item.Candidates[n-1]
 
 	log := newLogger(c)
 	auth := spotify.NewAuthenticator(c.String("spotify-client-id"),
@@ -115,6 +141,14 @@ func approveReview(ctx context.Context, c *cli.Command, store *sqlite.Store,
 	})
 	if err != nil {
 		return err
+	}
+
+	if linkedID != "" {
+		if chosen, err = syncer.ScoreLinked(ctx, sp, item, linkedID); err != nil {
+			return err
+		}
+		fmt.Printf("linked track %s — %s scores %.3f against %s — %s\n",
+			chosen.Artist, chosen.Title, chosen.Score, item.Artist, item.Title)
 	}
 
 	// syncer.AddReviewed owns the playlist, ledger, queue-status ordering.

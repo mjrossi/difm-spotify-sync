@@ -170,6 +170,11 @@ Migration facts worth remembering, since the 403 gives no clue:
 `TestAddToPlaylistUsesItemsEndpoint` pins the path so a regression fails
 in CI rather than in production.
 
+`GET /tracks/{id}` (single track, `Client.Track`) was checked live against
+a Development Mode app at that point, 2026-12-17, and still answers,
+ISRC included. `review --approve --spotify=<link>` depends on it and
+fails rather than adding an unverified id if it stops.
+
 Two further rules the client enforces, because the engine depends on
 being able to branch on them:
 

@@ -96,3 +96,18 @@ func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 	}
 	return added, nil
 }
+
+// ScoreLinked resolves a track the operator chose by link into the
+// candidate AddReviewed takes. It is looked up rather than trusted, so an
+// id that resolves to nothing fails here instead of landing in the
+// playlist as a dead entry. The operator's choice is final, so the score
+// decides nothing; it is computed so the ledger carries an honest number,
+// and so the caller can show it — a link pasted from the wrong tab scores
+// low, and that is the moment to notice.
+func ScoreLinked(ctx context.Context, sp *spotify.Client, item sqlite.ReviewItem, trackID string) (match.Scored, error) {
+	cand, err := sp.Track(ctx, trackID)
+	if err != nil {
+		return match.Scored{}, fmt.Errorf("look up the linked track: %w", err)
+	}
+	return match.ScoreCandidate(match.Parse(item.Artist, item.Title), item.DurationSec, cand), nil
+}

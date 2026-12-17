@@ -1017,3 +1017,27 @@ func TestLedgerShowsTheIDResyncNeeds(t *testing.T) {
 		t.Error("ledger --json published a store field name")
 	}
 }
+
+// --spotify and --candidate both name the track to add. Accepting both
+// would make one of them silently win.
+func TestReviewApproveRefusesSpotifyWithCandidate(t *testing.T) {
+	dbPath, _ := seed(t)
+	err := runCLI(t, dbPath, "review", "--approve=7", "--candidate=2",
+		"--spotify=spotify:track:5ctOUUs0G3YaX74CP0B75c",
+		"--spotify-client-id=id", "--spotify-client-secret=secret")
+	if err == nil || !strings.Contains(err.Error(), "pass one") {
+		t.Fatalf("err = %v, want a refusal naming both flags", err)
+	}
+}
+
+// A link to something other than a track must fail on its own terms,
+// before any database read or token refresh.
+func TestReviewApproveRefusesAnAlbumLink(t *testing.T) {
+	dbPath, _ := seed(t)
+	err := runCLI(t, dbPath, "review", "--approve=7",
+		"--spotify=https://open.spotify.com/album/5ctOUUs0G3YaX74CP0B75c",
+		"--spotify-client-id=id", "--spotify-client-secret=secret")
+	if err == nil || !strings.Contains(err.Error(), "album links") {
+		t.Fatalf("err = %v, want it to say an album link is not a track", err)
+	}
+}
