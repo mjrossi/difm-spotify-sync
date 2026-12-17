@@ -1069,11 +1069,35 @@ func TestReviewRefusesFlagsItWouldIgnore(t *testing.T) {
 		{[]string{"--approve=7", "--reject=7"}, "--approve and --reject"},
 		{[]string{"--spotify=spotify:track:5ctOUUs0G3YaX74CP0B75c"}, "--spotify chooses the track"},
 		{[]string{"--candidate=2"}, "--candidate chooses the track"},
+		{[]string{"--approve=0", "--candidate=2"}, "--approve takes a DI.fm track id"},
+		{[]string{"--reject=-1"}, "--reject takes a DI.fm track id"},
+		{[]string{"--limit=0"}, "--limit must be at least 1"},
+		{[]string{"--rematch", "--json"}, "apply to listing the queue"},
+		{[]string{"--rematch", "--status=rejected"}, "apply to listing the queue"},
+		{[]string{"--approve=7", "--json"}, "apply to listing the queue"},
 	} {
 		full := append([]string{"review"}, append(tc.args, creds...)...)
 		err := runCLI(t, dbPath, full...)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("review %v: err = %v, want it to contain %q", tc.args, err, tc.want)
 		}
+	}
+}
+
+// Flag misuse is reported before the database is opened, so a database
+// with no account still says what was wrong with the flags.
+func TestReviewFlagMisuseIsReportedBeforeTheStore(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "none.db")
+	err := runCLI(t, dbPath, "review", "--approve=7", "--dry-run")
+	if err == nil || !strings.Contains(err.Error(), "--dry-run applies only to --rematch") {
+		t.Errorf("err = %v; want the flag misuse, not an account error", err)
+	}
+}
+
+func TestLedgerRefusesANonPositiveLimit(t *testing.T) {
+	dbPath, _ := seed(t)
+	err := runCLI(t, dbPath, "ledger", "--limit=0")
+	if err == nil || !strings.Contains(err.Error(), "--limit must be at least 1") {
+		t.Errorf("err = %v; want --limit=0 refused rather than reporting an empty ledger", err)
 	}
 }

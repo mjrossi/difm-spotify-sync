@@ -52,11 +52,13 @@ func writeMetrics(w io.Writer, rep Report) error {
 			"UTC midnight of the newest scheduled snapshot date.", "", unixSeconds(ts))
 	}
 
-	// The newest finished run, so an in-flight pass does not read as a
-	// failure. The kind label is only ever one Known() accepted; newRun
-	// already blanked any other.
+	// The newest finished real run. In-flight rows are skipped so a pass
+	// in progress does not read as a failure, and dry runs for the reason
+	// the health rule skips them: a clean `just dry-run` must not clear
+	// the gauge while the daemon's real passes are failing. The kind label
+	// is only ever one Known() accepted; newRun already blanked any other.
 	for _, r := range rep.Runs {
-		if r.FinishedAt == "" {
+		if r.FinishedAt == "" || r.DryRun {
 			continue
 		}
 		kind := r.ErrorKind
@@ -65,7 +67,7 @@ func writeMetrics(w io.Writer, rep Report) error {
 		} else if kind == "" {
 			kind = "unknown"
 		}
-		m.gauge("difmsync_last_run_failed", "1 when the newest finished pass recorded an error, labeled by its kind.",
+		m.gauge("difmsync_last_run_failed", "1 when the newest finished real (not dry) pass recorded an error, labeled by its kind.",
 			`{error_kind="`+labelValue(kind)+`"}`, boolGauge(r.Failed))
 		break
 	}

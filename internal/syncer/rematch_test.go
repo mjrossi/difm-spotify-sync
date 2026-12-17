@@ -278,3 +278,82 @@ func TestRematch_RespectsARejectMadeDuringTheRun(t *testing.T) {
 		t.Errorf("status = %q, %v; want rejected to stand", got.Status, err)
 	}
 }
+
+// The deleted-track scenario an AI-code review reproduced: a like queued,
+// then synced by a later pass after a watermark rewind (its queue row left
+// pending), then deleted from the playlist by the operator. Rematch must
+// resolve that row without putting the track back.
+func TestRematch_DoesNotRevertADeletionAfterResync(t *testing.T) {
+	ctx := context.Background()
+	h := queuedByAPass(t, aLike(1, "DJ Rax", "Air Race (Spiritchaser Remix)", 480, feb))
+	h.searchResult["Air Race"] = []spotifyTrack{
+		{ID: "sp1", Artist: "DJ Rax", Title: "Air Race - Spiritchaser Remix", Seconds: 480},
+	}
+	if err := h.Store.ForgetAllTracks(ctx, h.Engine.Account.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Store.ClearWatermark(ctx, h.Engine.Account.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.Engine.Account = h.reload(t)
+	if _, err := h.Engine.RunOnce(ctx, false); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	if len(h.Added) != 1 || len(h.pending(t)) != 1 {
+		t.Fatalf("setup: posted %v, pending %d; want the pass to sync it and leave the row pending",
+			h.Added, len(h.pending(t)))
+	}
+	h.inPlaylist = nil // the operator deletes it
+
+	stats, err := h.Engine.Rematch(ctx, 0, false)
+	if err != nil {
+		t.Fatalf("Rematch: %v", err)
+	}
+	if len(h.Added) != 1 || stats.Added != 0 || stats.Synced != 1 {
+		t.Errorf("stats = %+v, posted %v; want it resolved as synced and nothing re-posted", stats, h.Added)
+	}
+	if p := h.pending(t); len(p) != 0 {
+		t.Errorf("still pending: %+v", p)
+	}
+}
+
+// Equal is not better: a same-score result must not rewrite the row or
+// count as an improvement.
+func TestRematch_EqualScoreDoesNotRefresh(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, []like{aLike(1, "DJ Rax", "Air Race (Spiritchaser Remix)", 480, feb)})
+	h.searchResult["Air Race"] = []spotifyTrack{
+		{ID: "sp-orig", Artist: "DJ Rax", Title: "Air Race (Original Mix)", Seconds: 475},
+	}
+	if _, err := h.Engine.RunOnce(ctx, false); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	// The same score, from a different candidate listed first.
+	h.searchResult["Air Race"] = []spotifyTrack{
+		{ID: "sp-orig2", Artist: "DJ Rax", Title: "Air Race (Original Mix)", Seconds: 475},
+		{ID: "sp-orig", Artist: "DJ Rax", Title: "Air Race (Original Mix)", Seconds: 475},
+	}
+	stats, err := h.Engine.Rematch(ctx, 0, false)
+	if err != nil {
+		t.Fatalf("Rematch: %v", err)
+	}
+	if stats.Improved != 0 {
+		t.Errorf("Improved = %d at an equal score, want 0", stats.Improved)
+	}
+	p := h.pending(t)
+	if len(p) != 1 || len(p[0].Candidates) != 1 || p[0].Candidates[0].ID != "sp-orig" {
+		t.Errorf("pending = %+v; want the queued candidates untouched", p)
+	}
+}
+
+// Without a limit there is nothing to raise, so nothing is "not reached".
+func TestRematch_NoLimitReportsNothingNotReached(t *testing.T) {
+	h := queuedByAPass(t,
+		aLike(1, "DJ Rax", "Air Race (Spiritchaser Remix)", 480, feb),
+		aLike(2, "Elements Of Life", "Live Your Life For Today", 555, mar),
+	)
+	stats, err := h.Engine.Rematch(context.Background(), 0, false)
+	if err != nil || stats.NotReached != 0 {
+		t.Errorf("stats = %+v, err %v; want NotReached 0 with no limit", stats, err)
+	}
+}

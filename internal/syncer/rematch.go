@@ -18,7 +18,8 @@ type RematchStats struct {
 	Improved     int // of those, a better best candidate than before
 	Failed       int // could not be searched; left exactly as they were
 	Resolved     int // resolved by someone else mid-run; left alone
-	NotReached   int // beyond the limit; untouched this run
+	Synced       int // already in the ledger (a pass synced the like); resolved, nothing posted
+	NotReached   int // beyond an explicit limit; untouched this run
 }
 
 // ErrRematchIncomplete is returned when some items could not be searched.
@@ -49,19 +50,48 @@ var ErrRematchIncomplete = errors.New("some queued items could not be searched")
 // it are counted in NotReached so a truncated run says so.
 func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchStats, error) {
 	var stats RematchStats
+	// Counted before listing, so a pass enqueuing in between can only make
+	// the list longer than the count, which clamps to zero, never shorter.
+	// And only under an explicit limit: without one there is nothing to
+	// raise, and a concurrent enqueue is not something this run skipped.
+	var total int64
+	if limit > 0 {
+		n, err := e.Store.CountActionableReview(ctx, e.Account.ID)
+		if err != nil {
+			return stats, err
+		}
+		total = n
+	}
 	items, err := e.Store.ListRematchable(ctx, e.Account.ID, limit)
 	if err != nil {
 		return stats, err
 	}
-	total, err := e.Store.CountActionableReview(ctx, e.Account.ID)
-	if err != nil {
-		return stats, err
+	if limit > 0 {
+		stats.NotReached = max(int(total)-len(items), 0)
 	}
-	stats.NotReached = max(int(total)-len(items), 0)
 
 	for _, item := range items {
 		if err := ctx.Err(); err != nil {
 			return stats, err
+		}
+
+		// A pending row whose like is already in the ledger was synced by
+		// a pass after it was queued — after a `resync --forget`, say,
+		// re-read the like. Its track may since have been deleted from the
+		// playlist, and re-adding it would revert that deletion, so it is
+		// resolved without searching or posting.
+		synced, err := e.Store.IsSynced(ctx, e.Account.ID, item.DifmTrackID, e.PlaylistID)
+		if err != nil {
+			return stats, err
+		}
+		if synced {
+			stats.Synced++
+			if !dryRun {
+				if _, err := e.Store.ResolveReview(ctx, e.Account.ID, item.DifmTrackID, "approved"); err != nil {
+					return stats, err
+				}
+			}
+			continue
 		}
 
 		candidates, err := e.Spotify.Search(ctx, item.Artist, item.Title, item.DurationSec, item.ISRC)
@@ -128,12 +158,12 @@ func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchSt
 		if ok {
 			newBest = best.Score
 		}
-		if newBest < item.BestScore || (newBest == item.BestScore && len(candidates) == 0) {
+		// Equal counts as not better: a refresh at the same score can still
+		// reorder candidates, which is the renumbering this rule avoids.
+		if newBest <= item.BestScore {
 			continue
 		}
-		if newBest > item.BestScore {
-			stats.Improved++
-		}
+		stats.Improved++
 		if dryRun {
 			continue
 		}

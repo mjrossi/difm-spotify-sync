@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -26,6 +27,9 @@ func ledgerCommand() *cli.Command {
 			jsonFlag("emit JSON instead of a table"),
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {
+			if c.IsSet("limit") && c.Int("limit") < 1 {
+				return errors.New("--limit must be at least 1; leave it out for the default")
+			}
 			return withStore(ctx, c, func(store *sqlite.Store) error {
 				account, err := requireAccount(ctx, c, store)
 				if err != nil {

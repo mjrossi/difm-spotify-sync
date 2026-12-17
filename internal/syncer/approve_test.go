@@ -3,6 +3,7 @@ package syncer_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
@@ -271,5 +272,31 @@ func TestScoreLinkedUnknownTrackFails(t *testing.T) {
 	item, _ := queueItem(t, h, 7, "sp7")
 	if _, err := syncer.ScoreLinked(context.Background(), h.Engine.Spotify, item, "0000000000000000000000"); err == nil {
 		t.Fatal("ScoreLinked succeeded for a track the API does not have")
+	}
+}
+
+// A like already in the ledger is refused: approving another track for it
+// would post a second recording while the ledger kept the first.
+func TestAddReviewed_RefusesAnAlreadySyncedLike(t *testing.T) {
+	h := newHarness(t, nil)
+	item, chosen := queueItem(t, h, 7, "sp7")
+	if err := h.Store.RecordSynced(context.Background(), sqlite.SyncedTrack{
+		AccountID: h.Engine.Account.ID, DifmTrackID: 7, SpotifyTrackID: "spOld", PlaylistID: h.Engine.PlaylistID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := addReviewed(h, item, chosen)
+	if !errors.Is(err, syncer.ErrAlreadySynced) || len(h.Added) != 0 {
+		t.Errorf("err = %v, posted %v; want ErrAlreadySynced and nothing posted", err, h.Added)
+	}
+}
+
+func TestAddReviewed_RefusesAnAlreadyApprovedItem(t *testing.T) {
+	h := newHarness(t, nil)
+	item, chosen := queueItem(t, h, 7, "sp7")
+	item.Status = "approved"
+	_, err := addReviewed(h, item, chosen)
+	if !errors.Is(err, syncer.ErrAlreadyApproved) || len(h.Added) != 0 {
+		t.Errorf("err = %v, posted %v; want ErrAlreadyApproved and nothing posted", err, h.Added)
 	}
 }

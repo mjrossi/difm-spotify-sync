@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 
 	"github.com/urfave/cli/v3"
 
@@ -37,13 +36,15 @@ func reviewCommand() *cli.Command {
 			jsonFlag("emit JSON instead of a table"),
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {
+			// Before the store is opened: flag misuse is reported as flag
+			// misuse, not as whatever the database says first.
+			if err := checkReviewFlags(c); err != nil {
+				return err
+			}
 			return withStore(ctx, c, func(store *sqlite.Store) error {
+				w := c.Root().Writer
 				account, err := requireAccount(ctx, c, store)
 				if err != nil {
-					return err
-				}
-
-				if err := checkReviewFlags(c); err != nil {
 					return err
 				}
 				if c.Bool("rematch") {
@@ -60,7 +61,7 @@ func reviewCommand() *cli.Command {
 					if !ok {
 						return fmt.Errorf("no queued track with DI.fm id %d", id)
 					}
-					fmt.Printf("rejected %d\n", id)
+					fmt.Fprintf(w, "rejected %d\n", id)
 					return nil
 				}
 
@@ -69,29 +70,29 @@ func reviewCommand() *cli.Command {
 					return err
 				}
 				if c.Bool("json") {
-					enc := json.NewEncoder(os.Stdout)
+					enc := json.NewEncoder(w)
 					enc.SetIndent("", "  ")
 					return enc.Encode(newReviewItemsJSON(items))
 				}
 				if len(items) == 0 {
-					fmt.Println("review queue is empty")
+					fmt.Fprintln(w, "review queue is empty")
 					return nil
 				}
 				for _, it := range items {
-					fmt.Printf("\n[%d] %s — %s\n", it.DifmTrackID, it.Artist, it.Title)
-					fmt.Printf("    reason=%s best=%.3f duration=%ds\n", it.Reason, it.BestScore, it.DurationSec)
+					fmt.Fprintf(w, "\n[%d] %s — %s\n", it.DifmTrackID, it.Artist, it.Title)
+					fmt.Fprintf(w, "    reason=%s best=%.3f duration=%ds\n", it.Reason, it.BestScore, it.DurationSec)
 					for i, cand := range it.Candidates {
-						fmt.Printf("      %d. %.3f  %s — %s  (%ds)  %s\n",
+						fmt.Fprintf(w, "      %d. %.3f  %s — %s  (%ds)  %s\n",
 							i+1, cand.Score, cand.Artist, cand.Title, cand.DurationSec, cand.Why)
 					}
 					if len(it.Candidates) == 0 && it.Reason != sqlite.ReasonSkipped {
-						fmt.Printf("      no candidates; if it is on Spotify: --approve=%d --spotify=<link>\n", it.DifmTrackID)
+						fmt.Fprintf(w, "      no candidates; if it is on Spotify: --approve=%d --spotify=<link>\n", it.DifmTrackID)
 					}
 					if it.DetailsURL != "" {
-						fmt.Printf("    %s\n", it.DetailsURL)
+						fmt.Fprintf(w, "    %s\n", it.DetailsURL)
 					}
 				}
-				fmt.Printf("\n%d item(s). Resolve with --approve=<id> or --reject=<id>.\n", len(items))
+				fmt.Fprintf(w, "\n%d item(s). Resolve with --approve=<id> or --reject=<id>.\n", len(items))
 				return nil
 			})
 		},
@@ -144,6 +145,7 @@ func approveReview(ctx context.Context, c *cli.Command, store *sqlite.Store,
 		chosen = item.Candidates[n-1]
 	}
 
+	w := c.Root().Writer
 	log := newLogger(c)
 	auth := spotify.NewAuthenticator(c.String("spotify-client-id"),
 		c.String("spotify-client-secret"), c.String("spotify-redirect-url"))
@@ -158,7 +160,7 @@ func approveReview(ctx context.Context, c *cli.Command, store *sqlite.Store,
 		if chosen, err = syncer.ScoreLinked(ctx, sp, item, linkedID); err != nil {
 			return err
 		}
-		fmt.Printf("linked track %s — %s scores %.3f against %s — %s\n",
+		fmt.Fprintf(w, "linked track %s — %s scores %.3f against %s — %s\n",
 			chosen.Artist, chosen.Title, chosen.Score, item.Artist, item.Title)
 	}
 
@@ -167,7 +169,7 @@ func approveReview(ctx context.Context, c *cli.Command, store *sqlite.Store,
 		item, chosen, log); err != nil {
 		return err
 	}
-	fmt.Printf("approved %d -> %s — %s\n", trackID, chosen.Artist, chosen.Title)
+	fmt.Fprintf(w, "approved %d -> %s — %s\n", trackID, chosen.Artist, chosen.Title)
 	return nil
 }
 
@@ -240,8 +242,15 @@ func rematchReview(ctx context.Context, c *cli.Command, store *sqlite.Store, acc
 // add-only sync never removes it.
 func checkReviewFlags(c *cli.Command) error {
 	approve, reject, rematch := c.IsSet("approve"), c.IsSet("reject"), c.Bool("rematch")
+	resolving := approve || reject
 	switch {
-	case rematch && (approve || reject):
+	case approve && c.Int("approve") <= 0:
+		return errors.New("--approve takes a DI.fm track id, which is positive")
+	case reject && c.Int("reject") <= 0:
+		return errors.New("--reject takes a DI.fm track id, which is positive")
+	case c.IsSet("limit") && c.Int("limit") < 1:
+		return errors.New("--limit must be at least 1; leave it out for the default")
+	case rematch && resolving:
 		return errors.New("--rematch works through the whole queue; run --approve or --reject separately")
 	case approve && reject:
 		return errors.New("--approve and --reject both resolve a track; pass one")
@@ -251,6 +260,8 @@ func checkReviewFlags(c *cli.Command) error {
 		return errors.New("--spotify chooses the track for --approve; pass --approve=<id> with it")
 	case c.IsSet("candidate") && !approve:
 		return errors.New("--candidate chooses the track for --approve; pass --approve=<id> with it")
+	case (rematch || resolving) && (c.IsSet("json") || c.IsSet("status")):
+		return errors.New("--json and --status apply to listing the queue, not to --rematch, --approve or --reject")
 	}
 	return nil
 }

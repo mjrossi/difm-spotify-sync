@@ -107,3 +107,17 @@ func TestMetricsCarryNoAccountLabel(t *testing.T) {
 	}
 	checkExposition(t, body)
 }
+
+// A clean dry run newer than a failed real pass must not clear the gauge:
+// the daemon never dry-runs, so a debugging `just dry-run` would otherwise
+// hide the failure the other gauges still report.
+func TestMetricsLastRunFailedIgnoresDryRuns(t *testing.T) {
+	s, account := newStore(t)
+	recordFailedRun(t, s, account.ID, 5*time.Minute, sqlite.KindRateLimited, errWithMemberID)
+	recordRun(t, s, account.ID, time.Minute, true, nil)
+
+	got := checkExposition(t, getMetrics(t, s, "v1"))
+	if v := got[`difmsync_last_run_failed{error_kind="rate_limited"}`]; v != "1" {
+		t.Errorf("last_run_failed{rate_limited} = %q, want 1 behind a newer dry run (all: %v)", v, got)
+	}
+}

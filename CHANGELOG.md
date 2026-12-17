@@ -17,14 +17,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   those that now clear `--auto-threshold`, and refreshes the candidates of
   the rest when the new search is no worse. It covers the whole queue
   unless `--limit` is given, and says how many items a limit left out. It
-  does not move the watermark or write a `sync_runs` row, and it leaves
-  alone an item someone resolved while it ran.
+  does not move the watermark or write a `sync_runs` row. It re-reads
+  each item before adding, so a reject made in another shell while it
+  runs is normally respected, and it resolves without posting any item
+  whose like a pass has already synced, so a track deleted from the
+  playlist after a `resync` is not put back.
 - `difmsync review` now refuses flag combinations it would otherwise
-  ignore. `--dry-run` applies only to `--rematch`; `--approve` and
-  `--reject` always write.
+  ignore, before opening the database. `--dry-run` applies only to
+  `--rematch`; `--approve` and `--reject` always write; `--json` and
+  `--status` apply only to listing; ids and `--limit` must be positive.
 - `difmsync review --approve=<id> --spotify=<link>` adds a track you found
   yourself, from a share link, `spotify:track:` URI or bare id. This is
   the only way to resolve a `no_match` item, which has no candidates.
+  Approving a like that is already synced, or an item already approved,
+  is refused rather than posting a second track the ledger would not
+  record; `resync --forget` is the deliberate way to replace one.
 - `difmsync ledger [--search=…] [--json]` lists what the sync has added,
   with the DI.fm ids `resync --forget` takes, so finding one no longer
   needs `sqlite3` (which the image does not ship).
