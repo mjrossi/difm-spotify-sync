@@ -98,7 +98,7 @@ tidy-check:
 [doc('list mise tool pins and direct Go modules with newer versions')]
 outdated:
     mise outdated --bump --no-global
-    mise exec -- go list -m -u -f '{{"{{"}}if and (not .Indirect) .Update{{"}}"}}{{"{{"}}.Path{{"}}"}} {{"{{"}}.Version{{"}}"}} -> {{"{{"}}.Update.Version{{"}}"}}{{"{{"}}end{{"}}"}}' all
+    mise exec -- go list -m -u -f '{{{{if and (not .Indirect) .Update}}{{{{.Path}} {{{{.Version}} -> {{{{.Update.Version}}{{{{end}}' all
 
 # ── run ───────────────────────────────────────────────
 
