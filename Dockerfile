@@ -17,7 +17,7 @@
 # it and nothing checked. govulncheck runs on mise's Go, so a stale pin
 # here reports "No vulnerabilities found" while every published image is
 # built on the vulnerable toolchain — green scan, shipped CVEs.
-FROM --platform=$BUILDPLATFORM golang:1.26.7-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 WORKDIR /src
 
 # Dependencies first so the module cache survives source-only changes.
@@ -51,7 +51,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 #
 # The window where this image is root is the few milliseconds in
 # docker/entrypoint.sh before `exec su-exec`. See that file.
-FROM alpine:3.22
+FROM alpine:3.25
 WORKDIR /app
 
 # su-exec is the privilege drop (a ~10KB C program; gosu is a ~2MB Go

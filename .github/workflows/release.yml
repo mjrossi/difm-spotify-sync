@@ -52,7 +52,7 @@ jobs:
           # Tag messages and the full history, for the release notes.
           fetch-depth: 0
 
-      - uses: jdx/mise-action@v4
+      - uses: jdx/mise-action@v5
 
       # The gate has to run here too, not only on main. A tag can point
       # at any commit, including one that never went through a PR, and
@@ -76,7 +76,7 @@ jobs:
           # v1.0.0-rc1 must not move `latest` or the 1 / 1.0 aliases, and
           # deciding that by pattern here beats discovering it after a
           # release candidate landed on every homelab pulling latest.
-          if ! printf '%s' "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+          if ! grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$version"; then
             echo "::notice::$RAW_TAG is not plain semver; publishing the exact version only"
             {
               echo "tags=-t $IMAGE:$version"

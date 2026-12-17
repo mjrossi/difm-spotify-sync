@@ -1,7 +1,7 @@
 -- Every column carrying fresh data from the like is refreshed, because a
 -- re-queue means DI.fm reported the track again and its metadata may have
 -- changed. status and resolved_at are deliberately NOT refreshed: those
--- record a human's decision, and a later re-queue must not silently undo
+-- record a decision by a human, and a later re-queue must not silently undo
 -- an approval or a rejection.
 -- name: EnqueueReview :exec
 INSERT INTO review_queue (
@@ -47,7 +47,7 @@ WHERE account_id = ? AND difm_track_id = ?;
 SELECT COUNT(*) FROM review_queue WHERE account_id = ? AND status = ?;
 
 -- Skipped DJ mixes and mix-show episodes are recorded so nothing is lost,
--- but no human will ever act on them. Counting them as "awaiting review"
+-- but no human will ever act on them. Counting them as awaiting review
 -- makes the queue look permanently backed up.
 -- name: CountReviewQueueActionable :one
 SELECT COUNT(*) FROM review_queue

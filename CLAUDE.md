@@ -86,6 +86,14 @@ mise files. Do not reintroduce a config file the operator has to copy.
 Add tooling by editing `mise.toml` rather than telling contributors to
 `brew install` things.
 
+Dependabot proposes bumps for `go.mod`, Actions and the `Dockerfile` base
+images, but **cannot see `mise.toml`**, so those pins only move when
+someone looks. `just outdated` is that look: it lists this project's
+mise pins and direct Go modules with newer releases. A Go bump touches
+four places — `mise.toml`, `go.mod`, the `Dockerfile` builder image and
+`.golangci.yml`'s `run.go` — and `TestGoVersionPinsAgree` checks the
+first three.
+
 ## Go conventions
 
 - **Standard library first.** Pull a dependency only when stdlib genuinely
@@ -112,9 +120,17 @@ Add tooling by editing `mise.toml` rather than telling contributors to
   string literal, which shifts every offset after it and silently
   truncates the generated SQL of that query and the one following. The
   result compiles and fails at runtime with `SQL logic error: incomplete
-  input`, from generated code nobody reads. Prose like "the daemon's
-  wait" is enough to trigger it. For the same reason, prefer a bound
-  parameter as a query's final token over a string literal.
+  input`, from generated code nobody reads. For the same reason, prefer a
+  bound parameter as a query's final token over a string literal.
+
+  The exact trigger is unknown. Rechecked at the sqlc 1.31 bump, minimal
+  reproductions of the documented shape — an apostrophe after `-- name:`,
+  inside a query body, or beside a final `''` literal — generated
+  correctly on **both** 1.28 and 1.31, so "fixed upstream" cannot be
+  concluded either. The rule therefore stays, and
+  `TestQueriesHaveNoQuotesInComments` enforces it for
+  `internal/store/sqlite/queries/`; on its first run it found three
+  comments already breaking it.
 - **Style:** golangci-lint v2 (`.golangci.yml`) is the single lint + format
   gate. `just lint` checks, `just fmt` applies. Note `misspell` is set to
   US English.

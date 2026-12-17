@@ -725,7 +725,13 @@ func serveWhile(
 		// restart policy is the backstop for that case.
 		stopWork()
 		select {
-		case <-workErr:
+		case werr := <-workErr:
+			// The server error is what gets returned, so this is the only
+			// place a loop failure in the same window would surface.
+			if werr != nil && !errors.Is(werr, context.Canceled) {
+				log.Warn("sync loop stopped with an error while the status server was failing",
+					"err", werr)
+			}
 		case <-time.After(workDrainTimeout):
 			log.Warn("sync loop did not stop within the drain timeout",
 				"timeout", workDrainTimeout)

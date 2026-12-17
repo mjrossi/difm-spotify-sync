@@ -135,12 +135,12 @@ func (s *Store) SetWatermark(ctx context.Context, accountID int64, at time.Time)
 
 // IsSynced reports whether a track already landed in the playlist.
 func (s *Store) IsSynced(ctx context.Context, accountID, trackID int64, playlistID string) (bool, error) {
-	n, err := s.q.IsTrackSynced(ctx, sqlitegen.IsTrackSyncedParams{
+	ok, err := s.q.IsTrackSynced(ctx, sqlitegen.IsTrackSyncedParams{
 		AccountID:   accountID,
 		DifmTrackID: trackID,
 		PlaylistID:  playlistID,
 	})
-	return n != 0, opErr("IsSynced", err)
+	return ok, opErr("IsSynced", err)
 }
 
 // SyncedTrack describes a completed add.

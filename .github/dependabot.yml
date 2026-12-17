@@ -14,3 +14,16 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+
+  # The Dockerfile's base images: the golang builder and the alpine
+  # runtime. A golang bump will fail TestGoVersionPinsAgree until
+  # mise.toml and go.mod follow — that is intended; the red PR is the
+  # reminder to move all three together, not a reason to merge one.
+  #
+  # mise.toml's tool pins are invisible to every ecosystem here; `just
+  # outdated` is the manual check for those.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
