@@ -3,6 +3,7 @@ package syncer_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
@@ -218,5 +219,84 @@ func TestAddReviewed_FailedPlaylistReadWritesNothing(t *testing.T) {
 	}
 	if p := h.pending(t); len(p) != 1 {
 		t.Errorf("pending = %d, want the item still pending", len(p))
+	}
+}
+
+// Approve-by-link end to end: the linked track is looked up, scored
+// against the queued like, added, recorded with that score, and the
+// item resolved. A no_match item — the case --spotify exists for, since
+// it has no candidates to pick — is the fixture.
+func TestScoreLinkedThenAddReviewed(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+	if err := h.Store.Enqueue(ctx, sqlite.ReviewItem{
+		AccountID: h.Engine.Account.ID, DifmTrackID: 9,
+		Artist: "Dyro", Title: "Hella Dope (Extended Mix)", DurationSec: 180,
+		Reason: sqlite.ReasonNoMatch,
+	}); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	item, err := h.Store.GetReviewItem(ctx, h.Engine.Account.ID, 9)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	h.tracks["5ctOUUs0G3YaX74CP0B75c"] = spotifyTrack{
+		ID: "5ctOUUs0G3YaX74CP0B75c", Artist: "Dyro", Title: "Hella Dope - Extended Mix", Seconds: 180,
+	}
+
+	chosen, err := syncer.ScoreLinked(ctx, h.Engine.Spotify, item, "5ctOUUs0G3YaX74CP0B75c")
+	if err != nil {
+		t.Fatalf("ScoreLinked: %v", err)
+	}
+	if chosen.Score < 0.85 {
+		t.Errorf("the right track scored %.3f; want it above the auto bar", chosen.Score)
+	}
+	if _, err := addReviewed(h, item, chosen); err != nil {
+		t.Fatalf("AddReviewed: %v", err)
+	}
+	synced, err := h.Store.ListSynced(ctx, h.Engine.Account.ID, "", 10)
+	if err != nil || len(synced) != 1 {
+		t.Fatalf("ledger = %+v, %v; want one row", synced, err)
+	}
+	if synced[0].SpotifyTrackID != chosen.ID || synced[0].MatchScore != chosen.Score {
+		t.Errorf("ledger row = %+v; want the linked id with its computed score %.3f", synced[0], chosen.Score)
+	}
+	if p := h.pending(t); len(p) != 0 {
+		t.Errorf("still pending: %+v", p)
+	}
+}
+
+// An id Spotify does not know must fail before anything is written.
+func TestScoreLinkedUnknownTrackFails(t *testing.T) {
+	h := newHarness(t, nil)
+	item, _ := queueItem(t, h, 7, "sp7")
+	if _, err := syncer.ScoreLinked(context.Background(), h.Engine.Spotify, item, "0000000000000000000000"); err == nil {
+		t.Fatal("ScoreLinked succeeded for a track the API does not have")
+	}
+}
+
+// A like already in the ledger is refused: approving another track for it
+// would post a second recording while the ledger kept the first.
+func TestAddReviewed_RefusesAnAlreadySyncedLike(t *testing.T) {
+	h := newHarness(t, nil)
+	item, chosen := queueItem(t, h, 7, "sp7")
+	if err := h.Store.RecordSynced(context.Background(), sqlite.SyncedTrack{
+		AccountID: h.Engine.Account.ID, DifmTrackID: 7, SpotifyTrackID: "spOld", PlaylistID: h.Engine.PlaylistID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := addReviewed(h, item, chosen)
+	if !errors.Is(err, syncer.ErrAlreadySynced) || len(h.Added) != 0 {
+		t.Errorf("err = %v, posted %v; want ErrAlreadySynced and nothing posted", err, h.Added)
+	}
+}
+
+func TestAddReviewed_RefusesAnAlreadyApprovedItem(t *testing.T) {
+	h := newHarness(t, nil)
+	item, chosen := queueItem(t, h, 7, "sp7")
+	item.Status = "approved"
+	_, err := addReviewed(h, item, chosen)
+	if !errors.Is(err, syncer.ErrAlreadyApproved) || len(h.Added) != 0 {
+		t.Errorf("err = %v, posted %v; want ErrAlreadyApproved and nothing posted", err, h.Added)
 	}
 }

@@ -272,6 +272,8 @@ volume it already has. `run` starts another one:
 docker compose exec difmsync /difmsync status
 docker compose exec difmsync /difmsync review
 docker compose exec difmsync /difmsync review --approve=<difm-track-id>
+docker compose exec difmsync /difmsync review --rematch --dry-run
+docker compose exec difmsync /difmsync ledger --search=<artist or title>
 docker compose exec difmsync /difmsync resync --forget=<id>
 ```
 
@@ -442,7 +444,24 @@ docker compose ps                                            # healthy / unhealt
 docker compose exec difmsync /difmsync status --check   # the same verdict, with a reason
 curl -s http://<host>:3436/healthz                           # 200 ok, or 503 and the reason
 curl -s http://<host>:3436/status.json | jq                  # the full report
+curl -s http://<host>:3436/metrics                           # the same, for Prometheus
 ```
+
+To scrape it, point a job at the status port:
+
+```yaml
+scrape_configs:
+  - job_name: difmsync
+    static_configs:
+      - targets: ["<host>:3436"]
+```
+
+A useful alert is the health rule itself, `difmsync_healthy == 0`, or
+staleness measured directly, `time() -
+difmsync_last_success_timestamp_seconds > 3 * 3600` at a 1h interval.
+Unknown timestamps are omitted rather than reported as 0, so pair a
+staleness alert with `absent(difmsync_last_success_timestamp_seconds)`
+if a daemon that has never completed a pass should page too.
 
 The JSON report's own fields worth knowing: `healthy` and `reason` are
 the same verdict `/healthz` gives; `version` names the build that
@@ -508,7 +527,7 @@ line and names the `kind` alongside it, matching the reason table below.
 | `newest run is still in flight` | A pass is running, or was killed mid-run | Wait; if it persists, restart the container |
 
 For the errored case, `/status.json` marks which passes failed, but **not
-why** — recorded error text is deliberately kept off both endpoints,
+why** — recorded error text is deliberately kept off all three endpoints,
 which are served unauthenticated and would otherwise republish whatever
 the failure happened to contain (DI.fm request URLs carry the member id,
 for one). The text comes from the CLI, which needs the database anyway:
@@ -685,9 +704,11 @@ rebuilds the ledger without duplicating anything.
 
 ## Recovering a deleted track
 
-The sync never re-adds what you deleted from Spotify. To override that:
+The sync never re-adds what you deleted from Spotify. To override that,
+find the track's DI.fm id, then forget it and sync:
 
 ```sh
+docker compose exec difmsync /difmsync ledger --search=<artist or title>
 docker compose exec difmsync /difmsync resync --forget=<difm-track-id>
 docker compose exec difmsync /difmsync sync
 ```

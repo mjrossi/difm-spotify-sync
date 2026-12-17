@@ -23,6 +23,14 @@ const (
 	ReasonSkipped       = "skipped"
 )
 
+// Review statuses. The schema CHECK makes a typo in a write fail loudly;
+// these exist for the comparisons, where a typo would fail silently.
+const (
+	StatusPending  = "pending"
+	StatusApproved = "approved"
+	StatusRejected = "rejected"
+)
+
 // Account is the resolved per-user configuration and sync state.
 type Account struct {
 	ID                  int64
@@ -177,6 +185,39 @@ func (s *Store) CountSynced(ctx context.Context, accountID int64) (int64, error)
 	return n, opErr("CountSynced", err)
 }
 
+// ListSynced returns ledger rows, newest like first, whose artist or title
+// contains search (case-insensitive for ASCII; empty matches all). It is
+// how an operator finds the DI.fm id `resync --forget` needs without
+// reaching for sqlite3, which the image does not ship.
+func (s *Store) ListSynced(ctx context.Context, accountID int64, search string, limit int) ([]SyncedTrack, error) {
+	rows, err := s.q.ListSyncedTracks(ctx, sqlitegen.ListSyncedTracksParams{
+		AccountID: accountID,
+		Search:    search,
+		RowLimit:  int64(limit),
+	})
+	if err != nil {
+		return nil, opErr("ListSynced", err)
+	}
+	out := make([]SyncedTrack, 0, len(rows))
+	for _, r := range rows {
+		t := SyncedTrack{
+			AccountID:      accountID,
+			DifmTrackID:    r.DifmTrackID,
+			DifmVoteID:     r.DifmVoteID,
+			SpotifyTrackID: r.SpotifyTrackID,
+			PlaylistID:     r.PlaylistID,
+			Artist:         r.Artist,
+			Title:          r.Title,
+			MatchScore:     r.MatchScore,
+		}
+		if ts, err := time.Parse(TimeFormat, r.LikedAt); err == nil {
+			t.LikedAt = ts.UTC()
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
 // opErr tags a generated query's error with the store method that ran it.
 // sqlc errors name neither, so without this a failure reads as a bare
 // "sql: no rows in result set" with nothing to locate it by.
@@ -195,11 +236,15 @@ type ReviewItem struct {
 	Artist, Title string
 	DurationSec   int
 	DetailsURL    string
-	Candidates    []match.Scored
-	BestScore     float64
-	Reason        string
-	Status        string
-	LikedAt       time.Time
+	// ISRC is what DI.fm supplied for the like, kept so a re-search can
+	// settle the match by exact recording. Empty for rows queued before
+	// migration 0003.
+	ISRC       string
+	Candidates []match.Scored
+	BestScore  float64
+	Reason     string
+	Status     string
+	LikedAt    time.Time
 }
 
 // toReviewItem flattens a queue row, the single place the mapping lives.
@@ -226,6 +271,7 @@ func toReviewItem(r sqlitegen.ReviewQueue) ReviewItem {
 		BestScore:   r.BestScore,
 		Reason:      r.Reason,
 		Status:      r.Status,
+		ISRC:        r.Isrc,
 	}
 	_ = json.Unmarshal([]byte(r.CandidatesJson), &item.Candidates)
 	if ts, err := time.Parse(TimeFormat, r.LikedAt); err == nil {
@@ -252,6 +298,7 @@ func (s *Store) Enqueue(ctx context.Context, item ReviewItem) error {
 		BestScore:      item.BestScore,
 		Reason:         item.Reason,
 		LikedAt:        item.LikedAt.UTC().Format(TimeFormat),
+		Isrc:           item.ISRC,
 	}))
 }
 
@@ -264,6 +311,27 @@ func (s *Store) ListReview(ctx context.Context, accountID int64, status string, 
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sqlite.ListReview: %w", err)
+	}
+	out := make([]ReviewItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toReviewItem(r))
+	}
+	return out, nil
+}
+
+// ListRematchable returns pending items a re-search could change
+// (low_confidence and no_match, never skipped), oldest first. A limit of
+// zero or less means all of them.
+func (s *Store) ListRematchable(ctx context.Context, accountID int64, limit int) ([]ReviewItem, error) {
+	if limit <= 0 {
+		limit = -1
+	}
+	rows, err := s.q.ListRematchable(ctx, sqlitegen.ListRematchableParams{
+		AccountID: accountID,
+		Limit:     int64(limit),
+	})
+	if err != nil {
+		return nil, opErr("ListRematchable", err)
 	}
 	out := make([]ReviewItem, 0, len(rows))
 	for _, r := range rows {

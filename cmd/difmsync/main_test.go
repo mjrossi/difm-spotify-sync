@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -964,5 +965,139 @@ func TestJSONLogsWriteDurationsReadably(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("log output lacks %s:\n%s", want, out)
 		}
+	}
+}
+
+// runCLIOut is runCLI with stdout captured, for commands whose output is
+// the point.
+func runCLIOut(t *testing.T, dbPath string, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	app := newApp()
+	app.Writer = &out
+	full := append([]string{"difmsync", "--db-path", dbPath}, args...)
+	err := app.Run(context.Background(), full)
+	return out.String(), err
+}
+
+// The ledger exists to hand an operator the id `resync --forget` takes,
+// so the id has to be in the output, and a search that misses has to say
+// so rather than print an empty table.
+func TestLedgerShowsTheIDResyncNeeds(t *testing.T) {
+	dbPath, _ := seed(t)
+
+	out, err := runCLIOut(t, dbPath, "ledger", "--search=t")
+	if err != nil {
+		t.Fatalf("ledger: %v", err)
+	}
+	if !strings.Contains(out, "7 ") || !strings.Contains(out, "resync --forget") {
+		t.Errorf("ledger output lacks the DI.fm id or the hint:\n%s", out)
+	}
+
+	out, err = runCLIOut(t, dbPath, "ledger", "--search=absent")
+	if err != nil {
+		t.Fatalf("ledger: %v", err)
+	}
+	if !strings.Contains(out, `no synced track matches "absent"`) {
+		t.Errorf("a missed search should say so, got:\n%s", out)
+	}
+
+	out, err = runCLIOut(t, dbPath, "ledger", "--json")
+	if err != nil {
+		t.Fatalf("ledger --json: %v", err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatalf("ledger --json is not JSON: %v\n%s", err, out)
+	}
+	if len(rows) != 1 || rows[0]["difm_track_id"] != float64(7) {
+		t.Errorf("ledger --json = %v, want the one seeded row", rows)
+	}
+	if _, leaked := rows[0]["AccountID"]; leaked {
+		t.Error("ledger --json published a store field name")
+	}
+}
+
+// --spotify and --candidate both name the track to add. Accepting both
+// would make one of them silently win.
+func TestReviewApproveRefusesSpotifyWithCandidate(t *testing.T) {
+	// No database and no credentials: the refusal must come first.
+	dbPath := filepath.Join(t.TempDir(), "none.db")
+	err := runCLI(t, dbPath, "review", "--approve=7", "--candidate=2",
+		"--spotify=spotify:track:5ctOUUs0G3YaX74CP0B75c")
+	if err == nil || !strings.Contains(err.Error(), "pass one") {
+		t.Fatalf("err = %v, want a refusal naming both flags", err)
+	}
+}
+
+// A link to something other than a track must fail on its own terms,
+// before the database is opened or credentials are checked; neither
+// exists here.
+func TestReviewApproveRefusesAnAlbumLink(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "none.db")
+	err := runCLI(t, dbPath, "review", "--approve=7",
+		"--spotify=https://open.spotify.com/album/5ctOUUs0G3YaX74CP0B75c")
+	if err == nil || !strings.Contains(err.Error(), "album links") {
+		t.Fatalf("err = %v, want it to say an album link is not a track", err)
+	}
+}
+
+func TestReviewRematchRequiresCredentials(t *testing.T) {
+	dbPath, _ := seed(t)
+	err := runCLI(t, dbPath, "review", "--rematch")
+	if err == nil || !strings.Contains(err.Error(), "credentials") {
+		t.Fatalf("err = %v, want it to name the missing credentials", err)
+	}
+}
+
+// Every combination the review command would otherwise silently ignore is
+// refused before anything is read or written. --approve with --dry-run is
+// the one that matters most: it used to add the track for real. Each case
+// asserts its own message, since the seeded database queues nothing and a
+// bare "it failed" would pass for an unrelated reason.
+func TestReviewRefusesFlagsItWouldIgnore(t *testing.T) {
+	dbPath, _ := seed(t)
+	creds := []string{"--spotify-client-id=id", "--spotify-client-secret=secret"}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--approve=7", "--dry-run"}, "--dry-run applies only to --rematch"},
+		{[]string{"--reject=7", "--dry-run"}, "--dry-run applies only to --rematch"},
+		{[]string{"--rematch", "--approve=7"}, "run --approve or --reject separately"},
+		{[]string{"--rematch", "--reject=7"}, "run --approve or --reject separately"},
+		{[]string{"--approve=7", "--reject=7"}, "--approve and --reject"},
+		{[]string{"--spotify=spotify:track:5ctOUUs0G3YaX74CP0B75c"}, "--spotify chooses the track"},
+		{[]string{"--candidate=2"}, "--candidate chooses the track"},
+		{[]string{"--approve=0", "--candidate=2"}, "--approve takes a DI.fm track id"},
+		{[]string{"--reject=-1"}, "--reject takes a DI.fm track id"},
+		{[]string{"--limit=0"}, "--limit must be at least 1"},
+		{[]string{"--rematch", "--json"}, "apply to listing the queue"},
+		{[]string{"--rematch", "--status=rejected"}, "apply to listing the queue"},
+		{[]string{"--approve=7", "--json"}, "apply to listing the queue"},
+	} {
+		full := append([]string{"review"}, append(tc.args, creds...)...)
+		err := runCLI(t, dbPath, full...)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("review %v: err = %v, want it to contain %q", tc.args, err, tc.want)
+		}
+	}
+}
+
+// Flag misuse is reported before the database is opened, so a database
+// with no account still says what was wrong with the flags.
+func TestReviewFlagMisuseIsReportedBeforeTheStore(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "none.db")
+	err := runCLI(t, dbPath, "review", "--approve=7", "--dry-run")
+	if err == nil || !strings.Contains(err.Error(), "--dry-run applies only to --rematch") {
+		t.Errorf("err = %v; want the flag misuse, not an account error", err)
+	}
+}
+
+func TestLedgerRefusesANonPositiveLimit(t *testing.T) {
+	dbPath, _ := seed(t)
+	err := runCLI(t, dbPath, "ledger", "--limit=0")
+	if err == nil || !strings.Contains(err.Error(), "--limit must be at least 1") {
+		t.Errorf("err = %v; want --limit=0 refused rather than reporting an empty ledger", err)
 	}
 }

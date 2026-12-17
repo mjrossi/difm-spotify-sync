@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -9,6 +10,18 @@ import (
 	"github.com/mjrossi/difm-spotify-sync/pkg/match"
 	"github.com/mjrossi/difm-spotify-sync/pkg/spotify"
 )
+
+// ErrAlreadySynced is returned by AddReviewed when the like already has a
+// ledger row. Adding another track for it would post a second recording
+// while the ledger, keyed on the DI.fm id, silently kept the first; and a
+// row synced by a pass may have been deleted from the playlist since,
+// which the sync promises never to revert. Use `resync --forget` to
+// replace a synced track deliberately.
+var ErrAlreadySynced = errors.New("this like is already synced")
+
+// ErrAlreadyApproved is returned by AddReviewed for an item already
+// resolved as approved: approving it again would post a second track.
+var ErrAlreadyApproved = errors.New("this queued track is already approved")
 
 // AddReviewed resolves a review-queue item by adding chosen to the
 // playlist, recording it in the ledger, and marking the queue row
@@ -43,6 +56,18 @@ func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 	accountID int64, playlistID string, item sqlite.ReviewItem, chosen match.Scored,
 	log *slog.Logger,
 ) (bool, error) {
+	if item.Status == sqlite.StatusApproved {
+		return false, fmt.Errorf("track %d: %w", item.DifmTrackID, ErrAlreadyApproved)
+	}
+	synced, err := store.IsSynced(ctx, accountID, item.DifmTrackID, playlistID)
+	if err != nil {
+		return false, err
+	}
+	if synced {
+		return false, fmt.Errorf("track %d: %w; use `difmsync resync --forget=%d` to replace it",
+			item.DifmTrackID, ErrAlreadySynced, item.DifmTrackID)
+	}
+
 	inPlaylist, err := sp.PlaylistTrackIDs(ctx, playlistID)
 	if err != nil {
 		return false, fmt.Errorf("read playlist before adding: %w", err)
@@ -82,7 +107,7 @@ func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 	// caller read it, so a miss now means it vanished during this call —
 	// worth saying out loud rather than reporting an approval that did
 	// nothing.
-	found, err := store.ResolveReview(ctx, accountID, item.DifmTrackID, "approved")
+	found, err := store.ResolveReview(ctx, accountID, item.DifmTrackID, sqlite.StatusApproved)
 	if err != nil {
 		return added, err
 	}
@@ -95,4 +120,19 @@ func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 			"(the track %s and is recorded in the ledger)", item.DifmTrackID, where)
 	}
 	return added, nil
+}
+
+// ScoreLinked resolves a track the operator chose by link into the
+// candidate AddReviewed takes. It is looked up rather than trusted, so an
+// id that resolves to nothing fails here instead of landing in the
+// playlist as a dead entry. The operator's choice is final, so the score
+// decides nothing; it is computed so the ledger carries an honest number,
+// and so the caller can show it — a link pasted from the wrong tab scores
+// low, and that is the moment to notice.
+func ScoreLinked(ctx context.Context, sp *spotify.Client, item sqlite.ReviewItem, trackID string) (match.Scored, error) {
+	cand, err := sp.Track(ctx, trackID)
+	if err != nil {
+		return match.Scored{}, fmt.Errorf("look up the linked track: %w", err)
+	}
+	return match.ScoreCandidate(match.Parse(item.Artist, item.Title), item.DurationSec, cand), nil
 }

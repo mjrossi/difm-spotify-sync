@@ -5,6 +5,7 @@
 //	auth    one-time Spotify OAuth consent; stores the refresh token
 //	sync    one pass (--dry-run) or a continuous loop (--loop)
 //	review  inspect and resolve the review queue
+//	ledger  what the sync has added, with the ids resync --forget takes
 //	status  recent sync runs and ledger totals; --check is the healthcheck
 //	backup  consistent snapshot of the database
 package main
@@ -160,6 +161,7 @@ func newApp() *cli.Command {
 			authCommand(),
 			reviewCommand(),
 			resyncCommand(),
+			ledgerCommand(),
 			statusCommand(),
 			backupCommand(),
 		},

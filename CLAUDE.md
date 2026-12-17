@@ -118,22 +118,33 @@ first three. One pin neither Dependabot nor `just outdated` sees is the
   `internal/store/sqlite/gen/`. Schema changes are goose migrations in
   `migrations-sqlite/`, embedded via `//go:embed`.
 
-  **Keep quote characters out of comments in the `.sql` files.** sqlc
-  v1.28 was observed to lex an apostrophe inside a `--` comment as the start of a
-  string literal, which shifts every offset after it and silently
-  truncates the generated SQL of that query and the one following. The
-  result compiles and fails at runtime with `SQL logic error: incomplete
-  input`, from generated code nobody reads. For the same reason, prefer a
-  bound parameter as a query's final token over a string literal.
+  **Keep the query files ASCII-only.** A non-ASCII character anywhere
+  in a `.sql` file under `queries/` (an em dash in a comment is enough)
+  shifts the byte offsets sqlc edits at, so its rewrite of `sqlc.arg()`
+  into a numbered parameter lands a few bytes off. Reproduced on both
+  sqlc 1.28 and 1.31. So far it has always produced a loud "edited query
+  syntax is invalid" at `just gen`, but a shifted edit that happens to
+  parse would generate wrong SQL silently. Queries that use only bare `?`
+  are never rewritten, which is why the files carried em dashes for
+  months without harm: the first `sqlc.arg` query after one is what
+  broke. `TestQueriesAreASCII` enforces this. (Go code and Markdown are
+  unaffected; write prose there as usual.)
 
-  The exact trigger is unknown. Rechecked at the sqlc 1.31 bump, minimal
-  reproductions of the documented shape — an apostrophe after `-- name:`,
-  inside a query body, or beside a final `''` literal — generated
-  correctly on **both** 1.28 and 1.31, so "fixed upstream" cannot be
-  concluded either. The rule therefore stays, and
-  `TestQueriesHaveNoQuotesInComments` enforces it for
-  `internal/store/sqlite/queries/`; on its first run it found three
-  comments already breaking it.
+  **Also keep quote characters out of comments in those files.** This
+  is the rule as first written, after an August 2026 incident with
+  `SQL logic error: incomplete input` at runtime that was blamed on an
+  apostrophe in a comment. That trigger has never been reproduced: at
+  the sqlc 1.31 bump, an apostrophe after `-- name:`, inside a query
+  body, or beside a final `''` literal generated correctly on both 1.28
+  and 1.31, and an apostrophe beside `sqlc.arg` in an ASCII-only file
+  did too. The non-ASCII offset bug above is the more likely cause. The
+  quote rule stays because it costs nothing, and
+  `TestQueriesHaveNoQuotesInComments` enforces it; on its first run it
+  found three comments already breaking it.
+
+  sqlc's SQLite grammar also rejects `LIKE ? ESCAPE '\'`, so a
+  substring search uses `instr(lower(col), lower(?)) > 0`, which needs
+  no escaping (see `ListSyncedTracks`).
 - **Style:** golangci-lint v2 (`.golangci.yml`) is the single lint + format
   gate. `just lint` checks, `just fmt` applies. Note `misspell` is set to
   US English.
@@ -158,6 +169,11 @@ Migration facts worth remembering, since the 403 gives no clue:
 
 `TestAddToPlaylistUsesItemsEndpoint` pins the path so a regression fails
 in CI rather than in production.
+
+`GET /tracks/{id}` (single track, `Client.Track`) was checked live against
+a Development Mode app at that point, 2026-12-17, and still answers,
+ISRC included. `review --approve --spotify=<link>` depends on it and
+fails rather than adding an unverified id if it stops.
 
 Two further rules the client enforces, because the engine depends on
 being able to branch on them:
@@ -495,13 +511,30 @@ wrong:
 
 ## Operator surface
 
-The daemon serves exactly two HTTP endpoints on `--http-addr`: `GET
-/healthz` and `GET /status.json`. Both are **read-only**. That is a rule,
-not a description of current scope — they are exposed on the LAN without
+The daemon serves exactly three HTTP endpoints on `--http-addr`: `GET
+/healthz`, `GET /status.json` and `GET /metrics`. All are **read-only**.
+That is a rule, not a description of current scope — they are exposed on the LAN without
 authentication, and the only thing making that defensible is that they
 cannot change anything and carry no secrets. Anything that writes to
 Spotify or the database stays in the CLI, where `review --approve` keeps
 the ordering it depends on.
+
+`/metrics` (`internal/status/metrics.go`) joined under that rule rather
+than as an exception to it. It renders the same `Report` the other two
+do, so it cannot compute health a third way, and it is held to a
+stricter version of the no-interpolation rule below: **no free text
+from the database becomes a label value.** The two labels it has are
+the build version and an error kind, which is read from the database
+but published only when `Known()` accepts it as one of the store's own
+enum values; the account label, reason text and run error never appear. Values that are unknown, such as a last
+success or backup timestamp, are omitted rather than reported as 0, so
+an alert on `time() - x` cannot fire on a fresh install. Everything is a
+gauge read from the database rather than an in-process counter, so a
+restart does not reset what it reports. It is hand-written rather than
+built on a client library: the format is a few lines of text, and a
+dependency for output alone fails the stdlib-first rule.
+`TestEndpointsCarryNoSecretsFromAFailedRun` and
+`TestStatusJSONDropsAnUnknownKind` iterate over all three paths.
 
 The consent server on `--auth-http-addr` is the one exception, and it is
 built as an exception rather than as a widening of the rule. It writes a

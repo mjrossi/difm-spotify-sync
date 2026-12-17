@@ -6,8 +6,9 @@
 -- name: EnqueueReview :exec
 INSERT INTO review_queue (
     account_id, difm_track_id, difm_vote_id, artist, title,
-    duration_sec, details_url, candidates_json, best_score, reason, liked_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    duration_sec, details_url, candidates_json, best_score, reason, liked_at,
+    isrc
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(account_id, difm_track_id) DO UPDATE SET
     difm_vote_id    = excluded.difm_vote_id,
     artist          = excluded.artist,
@@ -17,7 +18,8 @@ ON CONFLICT(account_id, difm_track_id) DO UPDATE SET
     candidates_json = excluded.candidates_json,
     best_score      = excluded.best_score,
     reason          = excluded.reason,
-    liked_at        = excluded.liked_at;
+    liked_at        = excluded.liked_at,
+    isrc            = excluded.isrc;
 
 -- Ordered by score so the most likely matches are reviewed first. The
 -- index on (account_id, status, created_at DESC) serves the WHERE clause;
@@ -25,7 +27,7 @@ ON CONFLICT(account_id, difm_track_id) DO UPDATE SET
 -- name: ListReviewQueue :many
 SELECT id, account_id, difm_track_id, difm_vote_id, artist, title,
        duration_sec, details_url, candidates_json, best_score, reason,
-       status, liked_at, created_at, resolved_at
+       status, liked_at, created_at, resolved_at, isrc
 FROM review_queue
 WHERE account_id = ? AND status = ?
 ORDER BY best_score DESC, created_at DESC
@@ -39,7 +41,7 @@ WHERE account_id = ? AND difm_track_id = ?;
 -- name: GetReviewItem :one
 SELECT id, account_id, difm_track_id, difm_vote_id, artist, title,
        duration_sec, details_url, candidates_json, best_score, reason,
-       status, liked_at, created_at, resolved_at
+       status, liked_at, created_at, resolved_at, isrc
 FROM review_queue
 WHERE account_id = ? AND difm_track_id = ?;
 
@@ -53,3 +55,18 @@ SELECT COUNT(*) FROM review_queue WHERE account_id = ? AND status = ?;
 SELECT COUNT(*) FROM review_queue
 WHERE account_id = ? AND status = 'pending' AND reason != 'skipped';
 
+
+-- The rematch work list: pending items a search could change, oldest
+-- like first (liked_at, not created_at: one pass queues many rows in
+-- the same instant, which would leave the order to insertion). Skipped rows are excluded here rather than filtered after the
+-- LIMIT, so they cannot use up the window; ordering by age rather than
+-- score is what lets no_match rows (score zero) be reached at all. A
+-- negative limit means no limit to SQLite.
+-- name: ListRematchable :many
+SELECT id, account_id, difm_track_id, difm_vote_id, artist, title,
+       duration_sec, details_url, candidates_json, best_score, reason,
+       status, liked_at, created_at, resolved_at, isrc
+FROM review_queue
+WHERE account_id = ? AND status = 'pending' AND reason != 'skipped'
+ORDER BY liked_at ASC, id ASC
+LIMIT ?;

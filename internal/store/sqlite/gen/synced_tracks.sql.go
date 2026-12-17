@@ -54,7 +54,7 @@ func (q *Queries) ForgetSyncedTrack(ctx context.Context, arg ForgetSyncedTrackPa
 const getSyncedTrackLikedAt = `-- name: GetSyncedTrackLikedAt :one
 SELECT liked_at FROM synced_tracks
 WHERE account_id = ? AND difm_track_id = ?
-ORDER BY liked_at
+ORDER BY liked_at ASC
 `
 
 type GetSyncedTrackLikedAtParams struct {
@@ -63,7 +63,7 @@ type GetSyncedTrackLikedAtParams struct {
 }
 
 // Read before ForgetSyncedTrack deletes the row. `resync --forget` has to
-// clear both suppressors — the ledger row and the watermark — and the
+// clear both suppressors (the ledger row and the watermark) and the
 // watermark can only be rewound to the right point if the timestamp of the
 // like is known first.
 // :one already takes a single row; an explicit LIMIT here is rewritten
@@ -93,6 +93,72 @@ func (q *Queries) IsTrackSynced(ctx context.Context, arg IsTrackSyncedParams) (b
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const listSyncedTracks = `-- name: ListSyncedTracks :many
+SELECT difm_track_id, difm_vote_id, spotify_track_id, playlist_id,
+       artist, title, match_score, liked_at
+FROM synced_tracks
+WHERE account_id = ?1
+  AND (instr(lower(artist), lower(?2)) > 0
+       OR instr(lower(title), lower(?2)) > 0)
+ORDER BY liked_at DESC
+LIMIT ?3
+`
+
+type ListSyncedTracksParams struct {
+	AccountID int64
+	Search    string
+	RowLimit  int64
+}
+
+type ListSyncedTracksRow struct {
+	DifmTrackID    int64
+	DifmVoteID     int64
+	SpotifyTrackID string
+	PlaylistID     string
+	Artist         string
+	Title          string
+	MatchScore     float64
+	LikedAt        string
+}
+
+// The operator-facing listing behind `difmsync ledger`, which is how a
+// DI.fm track id for `resync --forget` is found without sqlite3 (the image
+// ships none). A substring match through instr rather than LIKE, so the
+// search needs no wildcard escaping, and an empty search matches every
+// row. lower folds ASCII only, the same as LIKE would. Ordered by
+// liked_at, which the synced_tracks_account_liked index serves.
+func (q *Queries) ListSyncedTracks(ctx context.Context, arg ListSyncedTracksParams) ([]ListSyncedTracksRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSyncedTracks, arg.AccountID, arg.Search, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSyncedTracksRow
+	for rows.Next() {
+		var i ListSyncedTracksRow
+		if err := rows.Scan(
+			&i.DifmTrackID,
+			&i.DifmVoteID,
+			&i.SpotifyTrackID,
+			&i.PlaylistID,
+			&i.Artist,
+			&i.Title,
+			&i.MatchScore,
+			&i.LikedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const recordSyncedTrack = `-- name: RecordSyncedTrack :exec

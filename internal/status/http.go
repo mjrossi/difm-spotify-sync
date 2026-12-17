@@ -23,6 +23,7 @@ const handlerTimeout = 5 * time.Second
 //
 //	GET /healthz      200 "ok" | 503 with the reason
 //	GET /status.json  the Report as JSON
+//	GET /metrics      the Report as Prometheus gauges (see metrics.go)
 //
 // Read-only is a design constraint, not an accident of scope. These
 // endpoints are exposed to the LAN without authentication, which is only
@@ -69,6 +70,25 @@ func Handler(store *sqlite.Store, label string, maxAge time.Duration, version, b
 		// "healthy": false *is* the state. /healthz is the one that
 		// answers with a status code.
 		encode(w, rep, log)
+	})
+
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), handlerTimeout)
+		defer cancel()
+
+		rep, err := Build(ctx, store, label, maxAge, DefaultRunLimit, version, backupDir)
+		if err != nil {
+			// A fixed body rather than err.Error(): a scraper's error log
+			// is one more place text reaches that nobody reviews, and the
+			// 503 already makes `up` and the scrape-failure alerts fire.
+			log.Warn("metrics: building the report failed", "err", err)
+			writeText(w, http.StatusServiceUnavailable, "report unavailable", log)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		if err := writeMetrics(w, rep); err != nil {
+			log.Debug("writing metrics failed", "err", err)
+		}
 	})
 
 	return mux

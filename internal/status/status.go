@@ -302,7 +302,7 @@ func read(ctx context.Context, store *sqlite.Store, label string, scan int) (
 	}
 	// COUNT(*), not len() of a capped listing: a queue past the cap
 	// previously reported the cap as its size.
-	if c.pending, err = store.CountReview(ctx, account.ID, "pending"); err != nil {
+	if c.pending, err = store.CountReview(ctx, account.ID, sqlite.StatusPending); err != nil {
 		return sqlite.Account{}, counts{}, nil, 0, err
 	}
 	if c.actionable, err = store.CountActionableReview(ctx, account.ID); err != nil {

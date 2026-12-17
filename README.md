@@ -85,7 +85,7 @@ services:
       - difmsync-data:/config
     ports:
       - "127.0.0.1:3437:3437"   # one-time consent; inert afterwards
-      - "3436:3436"             # /healthz and /status.json
+      - "3436:3436"             # /healthz, /status.json and /metrics
 
 volumes:
   difmsync-data:
@@ -223,7 +223,18 @@ artist, version descriptor, and runtime — and the result routes three ways:
 **Nothing is ever silently dropped.** Inspect the middle bucket with `difmsync
 review`; `difmsync review --approve=<track-id>` adds the best candidate
 (`--candidate=N` picks a different one), and `--reject` closes the item without
-adding.
+adding. When none of the candidates is right — or the like went unmatched
+entirely — find the track on Spotify yourself and pass its share link:
+`difmsync review --approve=<track-id> --spotify=https://open.spotify.com/track/…`.
+
+Spotify's catalog grows, so a like that had no good match when it arrived may
+have one later. `difmsync review --rematch` searches again for every pending
+item (DJ mixes excepted), oldest like first, adds those that now clear
+`--auto-threshold`, and refreshes the candidates of the rest when the new
+search is no worse. `--limit=N` caps how many it searches, and the summary
+says how many that left out; `--dry-run` reports without writing. It does not
+touch the watermark or the sync history, so it never makes the healthcheck
+green on its own.
 
 Two details carry most of the weight. **Runtime** is the strongest signal
 available — an extended mix and a radio edit of the same track differ by
@@ -239,7 +250,8 @@ the same name.
 ```sh
 difmsync auth      # one-time Spotify consent; --manual to skip the listener
 difmsync sync      # one pass; --dry-run to write nothing; --loop to run forever
-difmsync review    # inspect and resolve the review queue
+difmsync review    # inspect and resolve the review queue; --rematch to search again
+difmsync ledger    # what has been added, with DI.fm ids; --search to filter
 difmsync resync    # reset sync state so past likes are re-evaluated
 difmsync status    # ledger totals, pending count, watermark, recent runs
 difmsync backup    # consistent snapshot of the database
@@ -274,8 +286,9 @@ serves the same verdict over HTTP, for a dashboard:
 |---|---|
 | `GET /healthz` | `200 ok`, or `503` and the reason |
 | `GET /status.json` | the full report; always `200`, with `"healthy": false` when it is not — `version`, `schema_version`, `last_success_at`, `consecutive_failures`, `last_backup_at` and each run's `error_kind` included |
+| `GET /metrics` | the same report as Prometheus gauges — `difmsync_healthy`, `difmsync_review_pending`, `difmsync_last_success_timestamp_seconds` and the rest |
 
-Both are **read-only and carry no secrets**, which is what makes them safe to
+All three are **read-only and carry no secrets**, which is what makes them safe to
 expose on a LAN unauthenticated. Anything that writes — approving a queued
 match, for instance — stays a CLI action.
 
@@ -310,12 +323,10 @@ Adding `--all` is not a stronger version of the same thing: it clears the
 watermark entirely, re-reading all of history instead of the one track named.
 
 A track id that is not in the ledger is reported rather than silently
-ignored, so a wrong guess is cheap. To look one up, query the database —
-the image ships no `sqlite3`, so run it on the host against a bind mount or
-a `difmsync backup` snapshot:
+ignored, so a wrong guess is cheap. To look one up:
 
 ```sh
-sqlite3 difmsync.db 'select difm_track_id, artist, title from synced_tracks'
+difmsync ledger --search=<artist or title>   # DI.fm id, liked date, score, Spotify id
 ```
 
 `difmsync resync --forget-all` clears the whole ledger. This is safe: each pass
