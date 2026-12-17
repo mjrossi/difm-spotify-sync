@@ -204,3 +204,19 @@ backup DEST="":
 [group('ops')]
 db:
     mise exec -- bash -cu 'sqlite3 "$DIFMSYNC_DB_PATH"'
+
+# The CHANGELOG section for one version, as the GitHub release's notes.
+# release.yml calls this, so what a release will say can be previewed
+# locally. Fails if the section is missing or empty: a release whose notes
+# are GitHub's PR list says nothing an operator can act on.
+[group('build')]
+[doc('print the CHANGELOG section for VERSION (e.g. 1.2.0); fails if absent')]
+release-notes VERSION:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    notes=$(awk -v v="{{VERSION}}" 'index($0, "## [" v "]") == 1 {f=1; next} /^## \[/ {f=0} /^\[[^]]+\]: / {f=0} f' CHANGELOG.md)
+    if [ -z "$(tr -d '[:space:]' <<<"$notes")" ]; then
+        echo "no CHANGELOG.md section for {{VERSION}}" >&2
+        exit 1
+    fi
+    printf '%s\n' "$notes"

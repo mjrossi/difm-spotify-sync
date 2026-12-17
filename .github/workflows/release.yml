@@ -44,7 +44,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write # to create the GitHub release
-      packages: write # to push to GHCR
+      packages: write # to push to GHCR, and the attestation beside the image
+      id-token: write # to sign the build provenance
+      attestations: write # to record it
     steps:
       - uses: actions/checkout@v7
         with:
@@ -94,7 +96,26 @@ jobs:
             echo "prerelease=false"
           } >> "$GITHUB_OUTPUT"
 
+      # Before anything is published: a plain-semver tag without a
+      # CHANGELOG section fails here, rather than after `latest` has moved.
+      # A prerelease may have none and falls back to GitHub's PR list.
+      - name: release notes from CHANGELOG.md
+        id: notes
+        env:
+          VERSION: ${{ steps.tags.outputs.version }}
+          PRERELEASE: ${{ steps.tags.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if just release-notes "$VERSION" > "$RUNNER_TEMP/notes.md"; then
+            echo "notes=$RUNNER_TEMP/notes.md" >> "$GITHUB_OUTPUT"
+          elif [ "$PRERELEASE" = "true" ]; then
+            echo "::notice::no CHANGELOG section for $VERSION; using generated notes"
+          else
+            exit 1
+          fi
+
       - name: publish to ghcr.io
+        id: publish
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GHCR_USER: ${{ github.actor }}
@@ -117,13 +138,16 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64 --push \
             --cache-from type=gha \
             --build-arg "VERSION=$VERSION" \
+            --metadata-file "$RUNNER_TEMP/build.json" \
             $TAG_ARGS .
+          echo "digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/build.json")" >> "$GITHUB_OUTPUT"
 
       - name: open the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RAW_TAG: ${{ github.event.inputs.tag || github.ref_name }}
           PRERELEASE: ${{ steps.tags.outputs.prerelease }}
+          NOTES: ${{ steps.notes.outputs.notes }}
         run: |
           set -euo pipefail
           # Always non-empty, for two reasons: `gh release edit` with no
@@ -136,9 +160,15 @@ jobs:
           else
             flags="--latest"
           fi
-          # --generate-notes rather than a hand-written body: the commit
-          # log is the record, and a release note nobody writes is worse
-          # than one nobody edited.
+          # The notes are the version's CHANGELOG.md section, which is
+          # written with each change for an operator to read. GitHub's PR
+          # list is only the fallback for a prerelease without one: for
+          # v1.1.0 it was five dependency bumps and a welcome to dependabot.
+          if [ -n "$NOTES" ]; then
+            notes=(--notes-file "$NOTES")
+          else
+            notes=(--generate-notes)
+          fi
           #
           # Falling back to `edit` because the workflow_dispatch input is
           # documented as "(re)publish". `create` fails outright on a tag
@@ -149,11 +179,32 @@ jobs:
           # shellcheck disable=SC2086
           if gh release view "$RAW_TAG" >/dev/null 2>&1; then
             echo "::notice::$RAW_TAG already has a release; updating it"
-            gh release edit "$RAW_TAG" --verify-tag $flags
+            if [ -n "$NOTES" ]; then
+              gh release edit "$RAW_TAG" --verify-tag $flags --notes-file "$NOTES"
+            else
+              gh release edit "$RAW_TAG" --verify-tag $flags
+            fi
           else
             gh release create "$RAW_TAG" \
               --title "$RAW_TAG" \
-              --generate-notes \
+              "${notes[@]}" \
               --verify-tag \
               $flags
           fi
+
+      # Checked rather than assumed: the timetable project has shipped a
+      # release with no notes when the notes input was silently dropped.
+      - name: check the release has notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RAW_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: test "$(gh release view "$RAW_TAG" --json body -q '.body | length')" -gt 1
+
+      # Last, so a failure here marks the run red without leaving a pushed
+      # image behind a release that was never opened.
+      - name: attest the image's build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true

@@ -67,6 +67,26 @@ Before filing, these are all deliberate:
 - The consent server stays up after a *failed* consent. A denied grant has to
   be retryable by clicking the URL again, not by restarting the container.
 
+## Cutting a release
+
+Releases are batched: changes collect under `[Unreleased]` in
+`CHANGELOG.md` until there is enough to be worth moving `latest`, which
+unattended deployments pull.
+
+1. In a PR, rename `[Unreleased]` to `[X.Y.Z] - date`, add an empty
+   `[Unreleased]` above it, and update the compare links at the bottom.
+   `just release-notes X.Y.Z` prints exactly what the release page will
+   say. Merge it once CI passes.
+2. Tag the merge commit and push the tag:
+   `git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z`.
+3. `release.yml` re-runs the gate and the container tests, then:
+   - publishes `X.Y.Z`, `X.Y`, `X` and `latest` to GHCR
+   - opens the GitHub release with that CHANGELOG section as its notes,
+     failing before anything is published if the section is missing
+   - attests the image's build provenance
+   A tag that is not plain semver (`v1.3.0-rc1`) publishes only its exact
+   version, leaves `latest` alone, and may go without a CHANGELOG section.
+
 ## Commit messages
 
 Say what changed and why the alternative was worse. Most of the comments in
