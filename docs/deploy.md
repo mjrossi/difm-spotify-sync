@@ -442,7 +442,24 @@ docker compose ps                                            # healthy / unhealt
 docker compose exec difmsync /difmsync status --check   # the same verdict, with a reason
 curl -s http://<host>:3436/healthz                           # 200 ok, or 503 and the reason
 curl -s http://<host>:3436/status.json | jq                  # the full report
+curl -s http://<host>:3436/metrics                           # the same, for Prometheus
 ```
+
+To scrape it, point a job at the status port:
+
+```yaml
+scrape_configs:
+  - job_name: difmsync
+    static_configs:
+      - targets: ["<host>:3436"]
+```
+
+A useful alert is the health rule itself, `difmsync_healthy == 0`, or
+staleness measured directly, `time() -
+difmsync_last_success_timestamp_seconds > 3 * 3600` at a 1h interval.
+Unknown timestamps are omitted rather than reported as 0, so pair a
+staleness alert with `absent(difmsync_last_success_timestamp_seconds)`
+if a daemon that has never completed a pass should page too.
 
 The JSON report's own fields worth knowing: `healthy` and `reason` are
 the same verdict `/healthz` gives; `version` names the build that

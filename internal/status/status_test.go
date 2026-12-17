@@ -275,7 +275,7 @@ func TestEndpointsCarryNoSecretsFromAFailedRun(t *testing.T) {
 	srv := httptest.NewServer(status.Handler(s, testLabel, testMaxAge, "", "", discardLogger()))
 	defer srv.Close()
 
-	for _, path := range []string{"/status.json", "/healthz"} {
+	for _, path := range []string{"/status.json", "/healthz", "/metrics"} {
 		t.Run(path, func(t *testing.T) {
 			resp, err := http.Get(srv.URL + path)
 			if err != nil {
@@ -384,7 +384,7 @@ func TestStatusJSONDropsAnUnknownKind(t *testing.T) {
 	srv := httptest.NewServer(status.Handler(s, testLabel, testMaxAge, "", "", discardLogger()))
 	defer srv.Close()
 
-	for _, path := range []string{"/status.json", "/healthz"} {
+	for _, path := range []string{"/status.json", "/healthz", "/metrics"} {
 		t.Run(path, func(t *testing.T) {
 			resp, err := http.Get(srv.URL + path)
 			if err != nil {

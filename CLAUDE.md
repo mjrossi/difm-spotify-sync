@@ -506,13 +506,29 @@ wrong:
 
 ## Operator surface
 
-The daemon serves exactly two HTTP endpoints on `--http-addr`: `GET
-/healthz` and `GET /status.json`. Both are **read-only**. That is a rule,
-not a description of current scope — they are exposed on the LAN without
+The daemon serves exactly three HTTP endpoints on `--http-addr`: `GET
+/healthz`, `GET /status.json` and `GET /metrics`. All are **read-only**.
+That is a rule, not a description of current scope — they are exposed on the LAN without
 authentication, and the only thing making that defensible is that they
 cannot change anything and carry no secrets. Anything that writes to
 Spotify or the database stays in the CLI, where `review --approve` keeps
 the ordering it depends on.
+
+`/metrics` (`internal/status/metrics.go`) joined under that rule rather
+than as an exception to it. It renders the same `Report` the other two
+do, so it cannot compute health a third way, and it is held to a
+stricter version of the no-interpolation rule below: **no label value is
+read from the database.** The two labels it has are the build version
+and an error kind that `Known()` accepts; the account label, reason text
+and run error never appear. Values that are unknown, such as a last
+success or backup timestamp, are omitted rather than reported as 0, so
+an alert on `time() - x` cannot fire on a fresh install. Everything is a
+gauge read from the database rather than an in-process counter, so a
+restart does not reset what it reports. It is hand-written rather than
+built on a client library: the format is a few lines of text, and a
+dependency for output alone fails the stdlib-first rule.
+`TestEndpointsCarryNoSecretsFromAFailedRun` and
+`TestStatusJSONDropsAnUnknownKind` iterate over all three paths.
 
 The consent server on `--auth-http-addr` is the one exception, and it is
 built as an exception rather than as a widening of the rule. It writes a

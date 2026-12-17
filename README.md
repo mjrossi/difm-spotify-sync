@@ -85,7 +85,7 @@ services:
       - difmsync-data:/config
     ports:
       - "127.0.0.1:3437:3437"   # one-time consent; inert afterwards
-      - "3436:3436"             # /healthz and /status.json
+      - "3436:3436"             # /healthz, /status.json and /metrics
 
 volumes:
   difmsync-data:
@@ -275,8 +275,9 @@ serves the same verdict over HTTP, for a dashboard:
 |---|---|
 | `GET /healthz` | `200 ok`, or `503` and the reason |
 | `GET /status.json` | the full report; always `200`, with `"healthy": false` when it is not — `version`, `schema_version`, `last_success_at`, `consecutive_failures`, `last_backup_at` and each run's `error_kind` included |
+| `GET /metrics` | the same report as Prometheus gauges — `difmsync_healthy`, `difmsync_review_pending`, `difmsync_last_success_timestamp_seconds` and the rest |
 
-Both are **read-only and carry no secrets**, which is what makes them safe to
+All three are **read-only and carry no secrets**, which is what makes them safe to
 expose on a LAN unauthenticated. Anything that writes — approving a queued
 match, for instance — stays a CLI action.
 
