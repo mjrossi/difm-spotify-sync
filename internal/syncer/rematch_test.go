@@ -202,3 +202,79 @@ func mustRuns(t *testing.T, h *harness) []sqlite.SyncRun {
 	}
 	return runs
 }
+
+// The work list excludes skipped rows before the limit and runs oldest
+// first, so a no_match item (score zero, which sorted last by score) is
+// reached even when newer, higher-scoring and skipped rows exist; and a
+// truncated run says how much it did not reach.
+func TestRematch_LimitReachesOldNoMatchAndReportsTheRest(t *testing.T) {
+	mix := aLike(3, "Some DJ", "Live Mix", 3600, mar)
+	mix.Mix = true
+	h := queuedByAPass(t,
+		aLike(1, "DJ Rax", "Air Race (Spiritchaser Remix)", 480, feb),
+		aLike(2, "Elements Of Life", "Live Your Life For Today", 555, mar),
+		mix,
+	)
+	h.searchResult["Air Race"] = []spotifyTrack{
+		{ID: "sp1", Artist: "DJ Rax", Title: "Air Race - Spiritchaser Remix", Seconds: 480},
+	}
+
+	stats, err := h.Engine.Rematch(context.Background(), 1, false)
+	if err != nil {
+		t.Fatalf("Rematch: %v", err)
+	}
+	if stats.Added != 1 || stats.NotReached != 1 {
+		t.Errorf("stats = %+v; want the oldest item added and 1 not reached (skipped rows not counted)", stats)
+	}
+}
+
+// A worse search result must not replace the candidates already queued.
+func TestRematch_WorseResultDoesNotDegradeTheRow(t *testing.T) {
+	h := newHarness(t, []like{aLike(1, "DJ Rax", "Air Race (Spiritchaser Remix)", 480, feb)})
+	h.searchResult["Air Race"] = []spotifyTrack{
+		{ID: "sp-orig", Artist: "DJ Rax", Title: "Air Race (Original Mix)", Seconds: 475},
+	}
+	if _, err := h.Engine.RunOnce(context.Background(), false); err != nil {
+		t.Fatalf("RunOnce: %v", err)
+	}
+	before := h.pending(t)
+	if len(before) != 1 || before[0].Reason != sqlite.ReasonLowConfidence {
+		t.Fatalf("setup: pending = %+v, want one low_confidence item", before)
+	}
+
+	delete(h.searchResult, "Air Race") // the search now finds nothing
+	if _, err := h.Engine.Rematch(context.Background(), 0, false); err != nil {
+		t.Fatalf("Rematch: %v", err)
+	}
+	after := h.pending(t)
+	if len(after) != 1 || after[0].Reason != sqlite.ReasonLowConfidence ||
+		len(after[0].Candidates) != 1 || after[0].Candidates[0].ID != "sp-orig" {
+		t.Errorf("pending = %+v; want the original candidate kept", after)
+	}
+}
+
+// A human rejecting an item while the run is in progress wins over the
+// automatic add.
+func TestRematch_RespectsARejectMadeDuringTheRun(t *testing.T) {
+	h := queuedByAPass(t, aLike(1, "DJ Rax", "Air Race (Spiritchaser Remix)", 480, feb))
+	h.searchResult["Air Race"] = []spotifyTrack{
+		{ID: "sp1", Artist: "DJ Rax", Title: "Air Race - Spiritchaser Remix", Seconds: 480},
+	}
+	h.beforeSearch = func() {
+		if _, err := h.Store.ResolveReview(context.Background(), h.Engine.Account.ID, 1, "rejected"); err != nil {
+			t.Errorf("reject: %v", err)
+		}
+	}
+
+	stats, err := h.Engine.Rematch(context.Background(), 0, false)
+	if err != nil {
+		t.Fatalf("Rematch: %v", err)
+	}
+	if stats.Resolved != 1 || stats.Added != 0 || len(h.Added) != 0 {
+		t.Errorf("stats = %+v, posted %v; want the rejected item left alone", stats, h.Added)
+	}
+	got, err := h.Store.GetReviewItem(context.Background(), h.Engine.Account.ID, 1)
+	if err != nil || got.Status != "rejected" {
+		t.Errorf("status = %q, %v; want rejected to stand", got.Status, err)
+	}
+}

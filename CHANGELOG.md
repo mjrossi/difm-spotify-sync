@@ -13,9 +13,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   goose recorded it. Confirming a migration ran no longer needs `sqlite3`
   and a copy of the database.
 - `difmsync review --rematch [--dry-run]` searches Spotify again for
-  pending `low_confidence` and `no_match` items, adds those that now clear
-  `--auto-threshold`, and refreshes the candidates of the rest. It does
-  not move the watermark or write a `sync_runs` row.
+  pending `low_confidence` and `no_match` items, oldest like first, adds
+  those that now clear `--auto-threshold`, and refreshes the candidates of
+  the rest when the new search is no worse. It covers the whole queue
+  unless `--limit` is given, and says how many items a limit left out. It
+  does not move the watermark or write a `sync_runs` row, and it leaves
+  alone an item someone resolved while it ran.
+- `difmsync review` now refuses flag combinations it would otherwise
+  ignore. `--dry-run` applies only to `--rematch`; `--approve` and
+  `--reject` always write.
 - `difmsync review --approve=<id> --spotify=<link>` adds a track you found
   yourself, from a share link, `spotify:track:` URI or bare id. This is
   the only way to resolve a `no_match` item, which has no candidates.
@@ -23,8 +29,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   with the DI.fm ids `resync --forget` takes, so finding one no longer
   needs `sqlite3` (which the image does not ship).
 - `GET /metrics` serves the status report as Prometheus gauges on the
-  status port, read-only like the other two endpoints. No label value is
-  read from the database.
+  status port, read-only like the other two endpoints. No free text from
+  the database becomes a label; the error kind is published only when it
+  is one the store defines.
 - Migration 0003 adds `review_queue.isrc`, so a re-search can match by
   exact recording. Rows queued before it have none and re-search by name.
 

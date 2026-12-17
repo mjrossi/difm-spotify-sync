@@ -522,10 +522,11 @@ the ordering it depends on.
 `/metrics` (`internal/status/metrics.go`) joined under that rule rather
 than as an exception to it. It renders the same `Report` the other two
 do, so it cannot compute health a third way, and it is held to a
-stricter version of the no-interpolation rule below: **no label value is
-read from the database.** The two labels it has are the build version
-and an error kind that `Known()` accepts; the account label, reason text
-and run error never appear. Values that are unknown, such as a last
+stricter version of the no-interpolation rule below: **no free text
+from the database becomes a label value.** The two labels it has are
+the build version and an error kind, which is read from the database
+but published only when `Known()` accepts it as one of the store's own
+enum values; the account label, reason text and run error never appear. Values that are unknown, such as a last
 success or backup timestamp, are omitted rather than reported as 0, so
 an alert on `time() - x` cannot fire on a fresh install. Everything is a
 gauge read from the database rather than an in-process counter, so a

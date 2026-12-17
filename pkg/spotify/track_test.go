@@ -23,6 +23,12 @@ func TestParseTrackID(t *testing.T) {
 		{in: "  https://open.spotify.com/track/" + anID + "/  ", want: anID},
 		{in: "spotify:track:" + anID, want: anID},
 		{in: anID, want: anID},
+		{in: "HTTPS://OPEN.SPOTIFY.COM/track/" + anID, want: anID},
+		{in: "open.spotify.com/track/" + anID, want: anID},
+		{in: "https://play.spotify.com/track/" + anID, want: anID},
+		{in: "https://open.spotify.com/embed/track/" + anID, want: anID},
+		{in: "Spotify:Track:" + anID, want: anID},
+		{in: "https://open.spotify.com/track/" + anID + "#frag", want: anID},
 
 		{in: "https://open.spotify.com/album/" + anID, errHas: "album links"},
 		{in: "https://open.spotify.com/playlist/" + anID, errHas: "playlist links"},
@@ -31,6 +37,7 @@ func TestParseTrackID(t *testing.T) {
 		{in: "https://open.spotify.com/track/short", errHas: "not a Spotify track"},
 		{in: "spotify:track:" + anID + ":extra", errHas: "not a Spotify track"},
 		{in: "", errHas: "not a Spotify track"},
+		{in: "https://spotify.link/AbCdEf", errHas: "spotify.link short links"},
 		{in: "12345", errHas: "not a Spotify track"},
 	} {
 		got, err := spotify.ParseTrackID(tc.in)
@@ -72,5 +79,14 @@ func TestTrackNotFoundIsAnError(t *testing.T) {
 	}))
 	if _, err := c.Track(context.Background(), anID); err == nil {
 		t.Fatal("Track succeeded on a 404")
+	}
+}
+
+func TestTrackWithoutAnIDIsAnError(t *testing.T) {
+	c := newTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"name":"Untitled"}`)
+	}))
+	if _, err := c.Track(context.Background(), anID); err == nil {
+		t.Fatal("Track accepted a response with no id")
 	}
 }

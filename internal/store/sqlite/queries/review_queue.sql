@@ -55,3 +55,18 @@ SELECT COUNT(*) FROM review_queue WHERE account_id = ? AND status = ?;
 SELECT COUNT(*) FROM review_queue
 WHERE account_id = ? AND status = 'pending' AND reason != 'skipped';
 
+
+-- The rematch work list: pending items a search could change, oldest
+-- like first (liked_at, not created_at: one pass queues many rows in
+-- the same instant, which would leave the order to insertion). Skipped rows are excluded here rather than filtered after the
+-- LIMIT, so they cannot use up the window; ordering by age rather than
+-- score is what lets no_match rows (score zero) be reached at all. A
+-- negative limit means no limit to SQLite.
+-- name: ListRematchable :many
+SELECT id, account_id, difm_track_id, difm_vote_id, artist, title,
+       duration_sec, details_url, candidates_json, best_score, reason,
+       status, liked_at, created_at, resolved_at, isrc
+FROM review_queue
+WHERE account_id = ? AND status = 'pending' AND reason != 'skipped'
+ORDER BY liked_at ASC, id ASC
+LIMIT ?;

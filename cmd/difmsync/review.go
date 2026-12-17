@@ -31,7 +31,7 @@ func reviewCommand() *cli.Command {
 			&cli.IntFlag{Name: "reject", Usage: "mark a DI.fm track id rejected"},
 			&cli.BoolFlag{
 				Name:  "rematch",
-				Usage: "search Spotify again for pending items; add those that now clear --auto-threshold (up to --limit)",
+				Usage: "search Spotify again for pending items, oldest first; add those that now clear --auto-threshold (all, unless --limit)",
 			},
 			&cli.BoolFlag{Name: "dry-run", Usage: "with --rematch: report what would change, write nothing"},
 			jsonFlag("emit JSON instead of a table"),
@@ -43,6 +43,9 @@ func reviewCommand() *cli.Command {
 					return err
 				}
 
+				if err := checkReviewFlags(c); err != nil {
+					return err
+				}
 				if c.Bool("rematch") {
 					return rematchReview(ctx, c, store, account)
 				}
@@ -199,20 +202,55 @@ func rematchReview(ctx context.Context, c *cli.Command, store *sqlite.Store, acc
 		Log: log,
 	}
 	dry := c.Bool("dry-run")
-	stats, err := engine.Rematch(ctx, c.Int("limit"), dry)
+	// --limit defaults to 50 for listing; for a rematch the default is the
+	// whole queue, since the point is to reach the oldest misses.
+	limit := 0
+	if c.IsSet("limit") {
+		limit = c.Int("limit")
+	}
+	stats, err := engine.Rematch(ctx, limit, dry)
 
 	verb := "added"
 	if dry {
-		verb = "would add"
+		// A dry run reads no playlist, so it cannot tell an add from a
+		// track that is already there.
+		verb = "would add or record"
 	}
 	fmt.Fprintf(c.Root().Writer, "%d re-searched, %d %s, %d still pending (%d with a better candidate than before)",
 		stats.Searched, stats.Added, verb, stats.StillPending, stats.Improved)
 	if stats.Recorded > 0 {
 		fmt.Fprintf(c.Root().Writer, ", %d recorded (already in the playlist)", stats.Recorded)
 	}
+	if stats.Resolved > 0 {
+		fmt.Fprintf(c.Root().Writer, ", %d resolved by someone else meanwhile", stats.Resolved)
+	}
 	if stats.Failed > 0 {
 		fmt.Fprintf(c.Root().Writer, ", %d could not be searched", stats.Failed)
 	}
+	if stats.NotReached > 0 {
+		fmt.Fprintf(c.Root().Writer, ", %d not reached (raise --limit)", stats.NotReached)
+	}
 	fmt.Fprintln(c.Root().Writer)
 	return err
+}
+
+// checkReviewFlags refuses combinations that would otherwise be silently
+// ignored. The costly one is --dry-run with --approve: a preview flag that
+// does nothing on the path that writes adds a track for real, and an
+// add-only sync never removes it.
+func checkReviewFlags(c *cli.Command) error {
+	approve, reject, rematch := c.IsSet("approve"), c.IsSet("reject"), c.Bool("rematch")
+	switch {
+	case rematch && (approve || reject):
+		return errors.New("--rematch works through the whole queue; run --approve or --reject separately")
+	case approve && reject:
+		return errors.New("--approve and --reject both resolve a track; pass one")
+	case c.IsSet("dry-run") && !rematch:
+		return errors.New("--dry-run applies only to --rematch; --approve and --reject always write")
+	case c.IsSet("spotify") && !approve:
+		return errors.New("--spotify chooses the track for --approve; pass --approve=<id> with it")
+	case c.IsSet("candidate") && !approve:
+		return errors.New("--candidate chooses the track for --approve; pass --approve=<id> with it")
+	}
+	return nil
 }

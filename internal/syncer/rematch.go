@@ -17,6 +17,8 @@ type RematchStats struct {
 	StillPending int // searched, still below the auto bar
 	Improved     int // of those, a better best candidate than before
 	Failed       int // could not be searched; left exactly as they were
+	Resolved     int // resolved by someone else mid-run; left alone
+	NotReached   int // beyond the limit; untouched this run
 }
 
 // ErrRematchIncomplete is returned when some items could not be searched.
@@ -42,19 +44,22 @@ var ErrRematchIncomplete = errors.New("some queued items could not be searched")
 // writes no sync_runs row; a rematch that succeeded must not satisfy the
 // health rule, which is about whether new likes are being synced.
 //
-// limit bounds how many items are considered, best-scoring first, since
-// each costs at least one search.
+// limit bounds how many items are considered, oldest first, since each
+// costs at least one search; zero or less means all of them. Items beyond
+// it are counted in NotReached so a truncated run says so.
 func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchStats, error) {
 	var stats RematchStats
-	items, err := e.Store.ListReview(ctx, e.Account.ID, "pending", limit)
+	items, err := e.Store.ListRematchable(ctx, e.Account.ID, limit)
 	if err != nil {
 		return stats, err
 	}
+	total, err := e.Store.CountActionableReview(ctx, e.Account.ID)
+	if err != nil {
+		return stats, err
+	}
+	stats.NotReached = max(int(total)-len(items), 0)
 
 	for _, item := range items {
-		if item.Reason == sqlite.ReasonSkipped {
-			continue
-		}
 		if err := ctx.Err(); err != nil {
 			return stats, err
 		}
@@ -84,6 +89,21 @@ func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchSt
 				stats.Added++
 				continue
 			}
+			// Re-read just before writing. The list was read at the start
+			// and a run can take minutes; a `review --reject` from another
+			// shell in that window is a human decision, and an automatic
+			// add must not overwrite it. This narrows the window to the
+			// add itself rather than closing it.
+			current, err := e.Store.GetReviewItem(ctx, e.Account.ID, item.DifmTrackID)
+			if err != nil {
+				return stats, err
+			}
+			if current.Status != "pending" {
+				e.Log.Info("resolved elsewhere during rematch; leaving it",
+					"track", item.Artist+" - "+item.Title, "status", current.Status)
+				stats.Resolved++
+				continue
+			}
 			// A write failure aborts rather than continuing: it is a
 			// playlist or database problem, not this item's, and every
 			// item after it would hit the same thing.
@@ -100,7 +120,18 @@ func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchSt
 		}
 
 		stats.StillPending++
-		if ok && best.Score > item.BestScore {
+		// Refresh only when the new search is at least as good. Search
+		// results are noisy and market-dependent; replacing candidates a
+		// human may be about to pick with a worse set loses information
+		// and renumbers --candidate under someone who listed the queue.
+		var newBest float64
+		if ok {
+			newBest = best.Score
+		}
+		if newBest < item.BestScore || (newBest == item.BestScore && len(candidates) == 0) {
+			continue
+		}
+		if newBest > item.BestScore {
 			stats.Improved++
 		}
 		if dryRun {
@@ -112,10 +143,7 @@ func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchSt
 		}
 		refreshed := item
 		refreshed.Candidates = topN(candidates, 5)
-		refreshed.BestScore = 0
-		if ok {
-			refreshed.BestScore = best.Score
-		}
+		refreshed.BestScore = newBest
 		refreshed.Reason = reason
 		if err := e.Store.Enqueue(ctx, refreshed); err != nil {
 			return stats, err

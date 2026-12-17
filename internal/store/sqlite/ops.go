@@ -311,6 +311,27 @@ func (s *Store) ListReview(ctx context.Context, accountID int64, status string, 
 	return out, nil
 }
 
+// ListRematchable returns pending items a re-search could change
+// (low_confidence and no_match, never skipped), oldest first. A limit of
+// zero or less means all of them.
+func (s *Store) ListRematchable(ctx context.Context, accountID int64, limit int) ([]ReviewItem, error) {
+	if limit <= 0 {
+		limit = -1
+	}
+	rows, err := s.q.ListRematchable(ctx, sqlitegen.ListRematchableParams{
+		AccountID: accountID,
+		Limit:     int64(limit),
+	})
+	if err != nil {
+		return nil, opErr("ListRematchable", err)
+	}
+	out := make([]ReviewItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, toReviewItem(r))
+	}
+	return out, nil
+}
+
 // ResolveReview marks a queued item approved or rejected.
 //
 // Returns whether a row actually matched, for the same reason

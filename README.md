@@ -229,10 +229,12 @@ entirely — find the track on Spotify yourself and pass its share link:
 
 Spotify's catalog grows, so a like that had no good match when it arrived may
 have one later. `difmsync review --rematch` searches again for every pending
-item (DJ mixes excepted), adds those that now clear `--auto-threshold`, and
-refreshes the candidates of the rest; `--dry-run` reports without writing. It
-does not touch the watermark or the sync history, so it never makes the
-healthcheck green on its own.
+item (DJ mixes excepted), oldest like first, adds those that now clear
+`--auto-threshold`, and refreshes the candidates of the rest when the new
+search is no worse. `--limit=N` caps how many it searches, and the summary
+says how many that left out; `--dry-run` reports without writing. It does not
+touch the watermark or the sync history, so it never makes the healthcheck
+green on its own.
 
 Two details carry most of the weight. **Runtime** is the strongest signal
 available — an extended mix and a radio edit of the same track differ by

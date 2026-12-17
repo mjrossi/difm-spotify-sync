@@ -1049,3 +1049,31 @@ func TestReviewRematchRequiresCredentials(t *testing.T) {
 		t.Fatalf("err = %v, want it to name the missing credentials", err)
 	}
 }
+
+// Every combination the review command would otherwise silently ignore is
+// refused before anything is read or written. --approve with --dry-run is
+// the one that matters most: it used to add the track for real. Each case
+// asserts its own message, since the seeded database queues nothing and a
+// bare "it failed" would pass for an unrelated reason.
+func TestReviewRefusesFlagsItWouldIgnore(t *testing.T) {
+	dbPath, _ := seed(t)
+	creds := []string{"--spotify-client-id=id", "--spotify-client-secret=secret"}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--approve=7", "--dry-run"}, "--dry-run applies only to --rematch"},
+		{[]string{"--reject=7", "--dry-run"}, "--dry-run applies only to --rematch"},
+		{[]string{"--rematch", "--approve=7"}, "run --approve or --reject separately"},
+		{[]string{"--rematch", "--reject=7"}, "run --approve or --reject separately"},
+		{[]string{"--approve=7", "--reject=7"}, "--approve and --reject"},
+		{[]string{"--spotify=spotify:track:5ctOUUs0G3YaX74CP0B75c"}, "--spotify chooses the track"},
+		{[]string{"--candidate=2"}, "--candidate chooses the track"},
+	} {
+		full := append([]string{"review"}, append(tc.args, creds...)...)
+		err := runCLI(t, dbPath, full...)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("review %v: err = %v, want it to contain %q", tc.args, err, tc.want)
+		}
+	}
+}
