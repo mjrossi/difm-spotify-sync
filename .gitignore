@@ -17,8 +17,10 @@ tmp/
 *.db-shm
 *.db-wal
 
-# build output
+# build output. /difmsync is what a bare `go build ./cmd/difmsync` at the
+# root writes; one was committed by accident once, 21 MB of history.
 bin/
+/difmsync
 
 # Claude Code machine-local settings.
 .claude/settings.local.json

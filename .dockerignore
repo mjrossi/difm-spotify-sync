@@ -2,6 +2,7 @@
 .github
 tmp/
 bin/
+/difmsync
 *.db
 *.db-shm
 *.db-wal
