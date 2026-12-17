@@ -34,6 +34,7 @@ type ReviewQueue struct {
 	LikedAt        string
 	CreatedAt      string
 	ResolvedAt     sql.NullString
+	Isrc           string
 }
 
 type SyncRun struct {

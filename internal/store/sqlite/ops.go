@@ -195,11 +195,15 @@ type ReviewItem struct {
 	Artist, Title string
 	DurationSec   int
 	DetailsURL    string
-	Candidates    []match.Scored
-	BestScore     float64
-	Reason        string
-	Status        string
-	LikedAt       time.Time
+	// ISRC is what DI.fm supplied for the like, kept so a re-search can
+	// settle the match by exact recording. Empty for rows queued before
+	// migration 0003.
+	ISRC       string
+	Candidates []match.Scored
+	BestScore  float64
+	Reason     string
+	Status     string
+	LikedAt    time.Time
 }
 
 // toReviewItem flattens a queue row, the single place the mapping lives.
@@ -226,6 +230,7 @@ func toReviewItem(r sqlitegen.ReviewQueue) ReviewItem {
 		BestScore:   r.BestScore,
 		Reason:      r.Reason,
 		Status:      r.Status,
+		ISRC:        r.Isrc,
 	}
 	_ = json.Unmarshal([]byte(r.CandidatesJson), &item.Candidates)
 	if ts, err := time.Parse(TimeFormat, r.LikedAt); err == nil {
@@ -252,6 +257,7 @@ func (s *Store) Enqueue(ctx context.Context, item ReviewItem) error {
 		BestScore:      item.BestScore,
 		Reason:         item.Reason,
 		LikedAt:        item.LikedAt.UTC().Format(TimeFormat),
+		Isrc:           item.ISRC,
 	}))
 }
 

@@ -43,8 +43,9 @@ func (q *Queries) CountReviewQueueActionable(ctx context.Context, accountID int6
 const enqueueReview = `-- name: EnqueueReview :exec
 INSERT INTO review_queue (
     account_id, difm_track_id, difm_vote_id, artist, title,
-    duration_sec, details_url, candidates_json, best_score, reason, liked_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    duration_sec, details_url, candidates_json, best_score, reason, liked_at,
+    isrc
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(account_id, difm_track_id) DO UPDATE SET
     difm_vote_id    = excluded.difm_vote_id,
     artist          = excluded.artist,
@@ -54,7 +55,8 @@ ON CONFLICT(account_id, difm_track_id) DO UPDATE SET
     candidates_json = excluded.candidates_json,
     best_score      = excluded.best_score,
     reason          = excluded.reason,
-    liked_at        = excluded.liked_at
+    liked_at        = excluded.liked_at,
+    isrc            = excluded.isrc
 `
 
 type EnqueueReviewParams struct {
@@ -69,6 +71,7 @@ type EnqueueReviewParams struct {
 	BestScore      float64
 	Reason         string
 	LikedAt        string
+	Isrc           string
 }
 
 // Every column carrying fresh data from the like is refreshed, because a
@@ -89,6 +92,7 @@ func (q *Queries) EnqueueReview(ctx context.Context, arg EnqueueReviewParams) er
 		arg.BestScore,
 		arg.Reason,
 		arg.LikedAt,
+		arg.Isrc,
 	)
 	return err
 }
@@ -96,7 +100,7 @@ func (q *Queries) EnqueueReview(ctx context.Context, arg EnqueueReviewParams) er
 const getReviewItem = `-- name: GetReviewItem :one
 SELECT id, account_id, difm_track_id, difm_vote_id, artist, title,
        duration_sec, details_url, candidates_json, best_score, reason,
-       status, liked_at, created_at, resolved_at
+       status, liked_at, created_at, resolved_at, isrc
 FROM review_queue
 WHERE account_id = ? AND difm_track_id = ?
 `
@@ -125,6 +129,7 @@ func (q *Queries) GetReviewItem(ctx context.Context, arg GetReviewItemParams) (R
 		&i.LikedAt,
 		&i.CreatedAt,
 		&i.ResolvedAt,
+		&i.Isrc,
 	)
 	return i, err
 }
@@ -132,7 +137,7 @@ func (q *Queries) GetReviewItem(ctx context.Context, arg GetReviewItemParams) (R
 const listReviewQueue = `-- name: ListReviewQueue :many
 SELECT id, account_id, difm_track_id, difm_vote_id, artist, title,
        duration_sec, details_url, candidates_json, best_score, reason,
-       status, liked_at, created_at, resolved_at
+       status, liked_at, created_at, resolved_at, isrc
 FROM review_queue
 WHERE account_id = ? AND status = ?
 ORDER BY best_score DESC, created_at DESC
@@ -173,6 +178,7 @@ func (q *Queries) ListReviewQueue(ctx context.Context, arg ListReviewQueueParams
 			&i.LikedAt,
 			&i.CreatedAt,
 			&i.ResolvedAt,
+			&i.Isrc,
 		); err != nil {
 			return nil, err
 		}

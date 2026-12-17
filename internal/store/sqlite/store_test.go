@@ -1093,3 +1093,35 @@ func openAt(t *testing.T, path string) *sqlite.Store {
 	}
 	return s
 }
+
+// The ISRC has to reach both read paths — the listing an operator sees
+// and the single-item read approval decides through — and a re-queue
+// must refresh it like every other column carrying data from the like.
+func TestReviewQueueCarriesISRC(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	acct, err := s.EnsureAccount(ctx, "default", "111", "p")
+	if err != nil {
+		t.Fatalf("EnsureAccount: %v", err)
+	}
+	item := sqlite.ReviewItem{
+		AccountID: acct.ID, DifmTrackID: 42, Artist: "A", Title: "T",
+		Reason: sqlite.ReasonNoMatch, ISRC: "GBAAA0000001",
+	}
+	if err := s.Enqueue(ctx, item); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	listed, err := s.ListReview(ctx, acct.ID, "pending", 10)
+	if err != nil || len(listed) != 1 || listed[0].ISRC != item.ISRC {
+		t.Fatalf("ListReview ISRC = %+v, %v; want %q", listed, err, item.ISRC)
+	}
+
+	item.ISRC = "GBAAA0000002"
+	if err := s.Enqueue(ctx, item); err != nil {
+		t.Fatalf("re-Enqueue: %v", err)
+	}
+	got, err := s.GetReviewItem(ctx, acct.ID, 42)
+	if err != nil || got.ISRC != item.ISRC {
+		t.Fatalf("GetReviewItem ISRC = %q, %v; want the refreshed %q", got.ISRC, err, item.ISRC)
+	}
+}

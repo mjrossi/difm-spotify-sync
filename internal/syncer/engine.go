@@ -489,6 +489,7 @@ func (e *Engine) enqueue(ctx context.Context, like difm.Track, candidates []matc
 		Title:       like.Title,
 		DurationSec: like.DurationSec,
 		DetailsURL:  like.DetailsURL,
+		ISRC:        like.ISRC,
 		Candidates:  topN(candidates, 5),
 		BestScore:   best,
 		Reason:      reason,
