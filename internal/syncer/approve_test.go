@@ -2,6 +2,7 @@ package syncer_test
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 
@@ -35,6 +36,42 @@ func queueItem(t *testing.T, h *harness, trackID int64, candidateID string) (sql
 	return item, item.Candidates[0]
 }
 
+// assertResolved checks what the queue row says, not merely that it left
+// the pending list: a row resolved as "rejected" leaves it too.
+func assertResolved(t *testing.T, h *harness, trackID int64) {
+	t.Helper()
+	got, err := h.Store.GetReviewItem(context.Background(), h.Engine.Account.ID, trackID)
+	if err != nil {
+		t.Fatalf("get review item: %v", err)
+	}
+	if got.Status != "approved" {
+		t.Errorf("queue status = %q, want approved", got.Status)
+	}
+}
+
+// assertLedgerRow checks the recorded row carries what was chosen. A row
+// with the wrong playlist id defeats the dedupe that keys on it, and a
+// count alone would not notice.
+func assertLedgerRow(t *testing.T, h *harness, trackID int64, chosen match.Scored) {
+	t.Helper()
+	db, err := sql.Open("sqlite", h.DBPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	var spotifyID, playlistID string
+	var score float64
+	err = db.QueryRow(`SELECT spotify_track_id, playlist_id, match_score FROM synced_tracks
+		WHERE account_id = ? AND difm_track_id = ?`, h.Engine.Account.ID, trackID).Scan(&spotifyID, &playlistID, &score)
+	if err != nil {
+		t.Fatalf("no ledger row for track %d: %v", trackID, err)
+	}
+	if spotifyID != chosen.ID || playlistID != h.Engine.PlaylistID || score != chosen.Score {
+		t.Errorf("ledger row = (%q, %q, %v); want (%q, %q, %v)",
+			spotifyID, playlistID, score, chosen.ID, h.Engine.PlaylistID, chosen.Score)
+	}
+}
+
 func addReviewed(h *harness, item sqlite.ReviewItem, chosen match.Scored) (bool, error) {
 	return syncer.AddReviewed(context.Background(), h.Engine.Spotify, h.Store,
 		h.Engine.Account.ID, h.Engine.PlaylistID, item, chosen, h.Engine.Log)
@@ -54,9 +91,8 @@ func TestAddReviewed_AddsRecordsAndResolves(t *testing.T) {
 	if n := h.ledgerCount(t); n != 1 {
 		t.Errorf("ledger rows = %d, want 1", n)
 	}
-	if p := h.pending(t); len(p) != 0 {
-		t.Errorf("still pending: %+v", p)
-	}
+	assertLedgerRow(t, h, 7, chosen)
+	assertResolved(t, h, 7)
 }
 
 // A track already in the playlist is recorded and resolved without a
@@ -76,9 +112,8 @@ func TestAddReviewed_AlreadyInPlaylistIsRecordedNotReAdded(t *testing.T) {
 	if n := h.ledgerCount(t); n != 1 {
 		t.Errorf("ledger rows = %d, want 1", n)
 	}
-	if p := h.pending(t); len(p) != 0 {
-		t.Errorf("still pending: %+v", p)
-	}
+	assertLedgerRow(t, h, 7, chosen)
+	assertResolved(t, h, 7)
 }
 
 // Invariant 1: a failed Spotify write leaves neither a ledger row nor a
@@ -108,15 +143,19 @@ func TestAddReviewed_FailedLedgerWriteLeavesItemPendingAndRetryIsSafe(t *testing
 	h.exec(t, `CREATE TRIGGER fail_ledger BEFORE INSERT ON synced_tracks
 		BEGIN SELECT RAISE(ABORT, 'injected'); END`)
 
-	if _, err := addReviewed(h, item, chosen); err == nil {
+	added, err := addReviewed(h, item, chosen)
+	if err == nil {
 		t.Fatal("AddReviewed succeeded despite a failed ledger write")
+	}
+	if !added {
+		t.Error("added = false after a POST that succeeded; the caller is told nothing reached Spotify")
 	}
 	if p := h.pending(t); len(p) != 1 {
 		t.Fatalf("pending = %d after a failed ledger write, want 1", len(p))
 	}
 
 	h.exec(t, `DROP TRIGGER fail_ledger`)
-	added, err := addReviewed(h, item, chosen)
+	added, err = addReviewed(h, item, chosen)
 	if err != nil {
 		t.Fatalf("retry: %v", err)
 	}
@@ -126,6 +165,8 @@ func TestAddReviewed_FailedLedgerWriteLeavesItemPendingAndRetryIsSafe(t *testing
 	if n := h.ledgerCount(t); n != 1 {
 		t.Errorf("ledger rows = %d after retry, want 1", n)
 	}
+	assertLedgerRow(t, h, 7, chosen)
+	assertResolved(t, h, 7)
 }
 
 // The queue row vanishing between the caller reading it and AddReviewed
@@ -145,5 +186,19 @@ func TestAddReviewed_VanishedRowIsAnError(t *testing.T) {
 	}
 	if n := h.ledgerCount(t); n != 1 {
 		t.Errorf("ledger = %d, want the add recorded even though the row vanished", n)
+	}
+}
+
+// The other branch of the vanished-row message: nothing was posted, and
+// the error must not claim otherwise.
+func TestAddReviewed_VanishedRowAfterNoPostSaysSo(t *testing.T) {
+	h := newHarness(t, nil)
+	h.inPlaylist = []string{"sp7"}
+	item, chosen := queueItem(t, h, 7, "sp7")
+	h.exec(t, `DELETE FROM review_queue WHERE difm_track_id = 7`)
+
+	added, err := addReviewed(h, item, chosen)
+	if err == nil || added || !strings.Contains(err.Error(), "was already in the playlist") {
+		t.Errorf("added=%v err=%v; want no add reported and the message to say so", added, err)
 	}
 }

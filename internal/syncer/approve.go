@@ -12,8 +12,19 @@ import (
 
 // AddReviewed resolves a review-queue item by adding chosen to the
 // playlist, recording it in the ledger, and marking the queue row
-// approved — in that order. It reports whether a Spotify write happened;
-// false means the track was already in the playlist and was only recorded.
+// approved — in that order.
+//
+// The bool reports whether the add POST succeeded, and it is meaningful
+// even when err is non-nil: true with an error means the track reached
+// the playlist but was not recorded or resolved, so a retry will find it
+// there and record it without posting again. False with a nil error means
+// it was already in the playlist and was only recorded. False with an
+// error means no POST succeeded — though an add that timed out may still
+// have been applied, which the next read will show.
+//
+// The caller must have read item from the queue (GetReviewItem or a
+// listing): the row is expected to exist, and its vanishing mid-call is
+// reported as an error.
 //
 // The order is invariant 1 applied to the queue: Spotify write, then
 // ledger, then queue status. A crash between any two re-approves rather
@@ -41,9 +52,11 @@ func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 		if err := sp.AddToPlaylist(ctx, playlistID, []string{chosen.ID}); err != nil {
 			return false, err
 		}
-		log.Info("approved and added", "track", chosen.Artist+" - "+chosen.Title)
+		log.Info("added to playlist", "difm_track_id", item.DifmTrackID,
+			"spotify_id", chosen.ID, "track", chosen.Artist+" - "+chosen.Title)
 	} else {
-		log.Info("approved; already in playlist", "track", chosen.Artist+" - "+chosen.Title)
+		log.Info("already in playlist; recording", "difm_track_id", item.DifmTrackID,
+			"spotify_id", chosen.ID, "track", chosen.Artist+" - "+chosen.Title)
 	}
 
 	if err := store.RecordSynced(ctx, sqlite.SyncedTrack{
@@ -60,9 +73,10 @@ func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 		return added, err
 	}
 
-	// The bool is checked rather than discarded: the caller found the row
-	// before calling, so a miss now means it vanished mid-command — worth
-	// saying out loud rather than reporting an approval that did nothing.
+	// The bool is checked rather than discarded: the row existed when the
+	// caller read it, so a miss now means it vanished during this call —
+	// worth saying out loud rather than reporting an approval that did
+	// nothing.
 	found, err := store.ResolveReview(ctx, accountID, item.DifmTrackID, "approved")
 	if err != nil {
 		return added, err
