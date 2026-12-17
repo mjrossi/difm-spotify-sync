@@ -19,7 +19,7 @@ func reviewCommand() *cli.Command {
 		Name:  "review",
 		Usage: "list or resolve queued tracks that did not auto-add",
 		Flags: []cli.Flag{
-			&cli.StringFlag{Name: "status", Value: "pending", Usage: "pending|approved|rejected"},
+			&cli.StringFlag{Name: "status", Value: sqlite.StatusPending, Usage: "pending|approved|rejected"},
 			limitFlag(50, "how many queue items to show"),
 			&cli.IntFlag{Name: "approve", Usage: "approve a DI.fm track id: add its candidate to the playlist"},
 			&cli.IntFlag{Name: "candidate", Value: 1, Usage: "which candidate to approve, 1-based (see --approve)"},
@@ -54,7 +54,7 @@ func reviewCommand() *cli.Command {
 					return approveReview(ctx, c, store, account, int64(id))
 				}
 				if id := c.Int("reject"); id != 0 {
-					ok, err := store.ResolveReview(ctx, account.ID, int64(id), "rejected")
+					ok, err := store.ResolveReview(ctx, account.ID, int64(id), sqlite.StatusRejected)
 					if err != nil {
 						return err
 					}
@@ -108,22 +108,11 @@ func reviewCommand() *cli.Command {
 func approveReview(ctx context.Context, c *cli.Command, store *sqlite.Store,
 	account sqlite.Account, trackID int64,
 ) error {
-	if err := requireFlags(c, "spotify-client-id", "spotify-client-secret"); err != nil {
-		return fmt.Errorf("approving adds to Spotify, so credentials are needed: %w", err)
-	}
-
-	// Parsed before anything else is read, so a mistyped link fails on
-	// its own terms rather than after a database read and a token refresh.
+	// checkReviewFlags has already refused a link that does not parse, so
+	// this cannot fail here.
 	var linkedID string
 	if c.IsSet("spotify") {
-		if c.IsSet("candidate") {
-			return errors.New("--spotify and --candidate both choose the track to add; pass one")
-		}
-		id, err := spotify.ParseTrackID(c.String("spotify"))
-		if err != nil {
-			return fmt.Errorf("--spotify: %w", err)
-		}
-		linkedID = id
+		linkedID, _ = spotify.ParseTrackID(c.String("spotify"))
 	}
 
 	item, err := store.GetReviewItem(ctx, account.ID, trackID)
@@ -147,11 +136,7 @@ func approveReview(ctx context.Context, c *cli.Command, store *sqlite.Store,
 
 	w := c.Root().Writer
 	log := newLogger(c)
-	auth := spotify.NewAuthenticator(c.String("spotify-client-id"),
-		c.String("spotify-client-secret"), c.String("spotify-redirect-url"))
-	sp, err := auth.Client(ctx, account.SpotifyRefreshToken, func(tok string) error {
-		return store.SetSpotifyRefreshToken(ctx, account.ID, tok)
-	})
+	sp, err := reviewSpotifyClient(ctx, c, store, account)
 	if err != nil {
 		return err
 	}
@@ -173,18 +158,25 @@ func approveReview(ctx context.Context, c *cli.Command, store *sqlite.Store,
 	return nil
 }
 
+// reviewSpotifyClient builds a Spotify client for a one-shot review
+// command, persisting a rotated refresh token. checkReviewFlags has
+// already required the credentials.
+func reviewSpotifyClient(ctx context.Context, c *cli.Command, store *sqlite.Store,
+	account sqlite.Account,
+) (*spotify.Client, error) {
+	auth := spotify.NewAuthenticator(c.String("spotify-client-id"),
+		c.String("spotify-client-secret"), c.String("spotify-redirect-url"))
+	return auth.Client(ctx, account.SpotifyRefreshToken, func(tok string) error {
+		return store.SetSpotifyRefreshToken(ctx, account.ID, tok)
+	})
+}
+
 // rematchReview re-searches the pending queue. See syncer.Engine.Rematch
 // for what it does and, as importantly, what it leaves alone.
 func rematchReview(ctx context.Context, c *cli.Command, store *sqlite.Store, account sqlite.Account) error {
-	if err := requireFlags(c, "spotify-client-id", "spotify-client-secret"); err != nil {
-		return fmt.Errorf("rematching searches Spotify, so credentials are needed: %w", err)
-	}
+	w := c.Root().Writer
 	log := newLogger(c)
-	auth := spotify.NewAuthenticator(c.String("spotify-client-id"),
-		c.String("spotify-client-secret"), c.String("spotify-redirect-url"))
-	sp, err := auth.Client(ctx, account.SpotifyRefreshToken, func(tok string) error {
-		return store.SetSpotifyRefreshToken(ctx, account.ID, tok)
-	})
+	sp, err := reviewSpotifyClient(ctx, c, store, account)
 	if err != nil {
 		return err
 	}
@@ -218,21 +210,21 @@ func rematchReview(ctx context.Context, c *cli.Command, store *sqlite.Store, acc
 		// track that is already there.
 		verb = "would add or record"
 	}
-	fmt.Fprintf(c.Root().Writer, "%d re-searched, %d %s, %d still pending (%d with a better candidate than before)",
+	fmt.Fprintf(w, "%d re-searched, %d %s, %d still pending (%d with a better candidate than before)",
 		stats.Searched, stats.Added, verb, stats.StillPending, stats.Improved)
 	if stats.Recorded > 0 {
-		fmt.Fprintf(c.Root().Writer, ", %d recorded (already in the playlist)", stats.Recorded)
+		fmt.Fprintf(w, ", %d recorded (already in the playlist)", stats.Recorded)
 	}
 	if stats.Resolved > 0 {
-		fmt.Fprintf(c.Root().Writer, ", %d resolved by someone else meanwhile", stats.Resolved)
+		fmt.Fprintf(w, ", %d resolved by someone else meanwhile", stats.Resolved)
 	}
 	if stats.Failed > 0 {
-		fmt.Fprintf(c.Root().Writer, ", %d could not be searched", stats.Failed)
+		fmt.Fprintf(w, ", %d could not be searched", stats.Failed)
 	}
 	if stats.NotReached > 0 {
-		fmt.Fprintf(c.Root().Writer, ", %d not reached (raise --limit)", stats.NotReached)
+		fmt.Fprintf(w, ", %d not reached (raise --limit)", stats.NotReached)
 	}
-	fmt.Fprintln(c.Root().Writer)
+	fmt.Fprintln(w)
 	return err
 }
 
@@ -262,6 +254,26 @@ func checkReviewFlags(c *cli.Command) error {
 		return errors.New("--candidate chooses the track for --approve; pass --approve=<id> with it")
 	case (rematch || resolving) && (c.IsSet("json") || c.IsSet("status")):
 		return errors.New("--json and --status apply to listing the queue, not to --rematch, --approve or --reject")
+	case c.IsSet("spotify") && c.IsSet("candidate"):
+		return errors.New("--spotify and --candidate both choose the track to add; pass one")
+	}
+	// Parsed here, with the other flag checks, so a mistyped link fails on
+	// its own terms before the database is opened or a token refreshed.
+	if c.IsSet("spotify") {
+		if _, err := spotify.ParseTrackID(c.String("spotify")); err != nil {
+			return fmt.Errorf("--spotify: %w", err)
+		}
+	}
+	// The modes that reach Spotify need its credentials; said now rather
+	// than after the queue has been read.
+	if approve || rematch {
+		why := "approving adds to Spotify"
+		if rematch {
+			why = "rematching searches Spotify"
+		}
+		if err := requireFlags(c, "spotify-client-id", "spotify-client-secret"); err != nil {
+			return fmt.Errorf("%s, so credentials are needed: %w", why, err)
+		}
 	}
 	return nil
 }

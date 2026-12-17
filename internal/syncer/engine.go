@@ -283,7 +283,7 @@ func (e *Engine) pass(ctx context.Context, dryRun bool) (sqlite.RunStats, error)
 			// A rate limit or a dead grant affects every remaining track,
 			// so there is nothing to gain by continuing and real harm in
 			// hammering a throttled API.
-			if errors.Is(err, spotify.ErrRateLimited) || errors.Is(err, spotify.ErrUnauthorized) {
+			if searchAborts(err) {
 				stats.Err = err
 				return stats, fmt.Errorf("spotify search: %w", err)
 			}
@@ -330,7 +330,7 @@ func (e *Engine) pass(ctx context.Context, dryRun bool) (sqlite.RunStats, error)
 			// does not catch it either, being keyed on the DI.fm track id.
 			inPlaylist[best.ID] = true
 
-		case ok && best.Score >= e.Thresholds.Review:
+		case e.Thresholds.queueReason(best, ok) == sqlite.ReasonLowConfidence:
 			e.Log.Info("queued for review",
 				"track", like.Artist+" - "+like.Title,
 				"best", roundTo(best.Score, 3), "why", best.Why)
@@ -477,10 +477,6 @@ func (e *Engine) ledgerEntry(accountID int64, like difm.Track, best match.Scored
 }
 
 func (e *Engine) enqueue(ctx context.Context, like difm.Track, candidates []match.Scored, reason string) error {
-	var best float64
-	if b, ok := bestOf(candidates); ok {
-		best = b.Score
-	}
 	return e.Store.Enqueue(ctx, sqlite.ReviewItem{
 		AccountID:   e.Account.ID,
 		DifmTrackID: like.TrackID,
@@ -490,11 +486,40 @@ func (e *Engine) enqueue(ctx context.Context, like difm.Track, candidates []matc
 		DurationSec: like.DurationSec,
 		DetailsURL:  like.DetailsURL,
 		ISRC:        like.ISRC,
-		Candidates:  topN(candidates, 5),
-		BestScore:   best,
+		Candidates:  topN(candidates, queuedCandidates),
+		BestScore:   bestScore(candidates),
 		Reason:      reason,
 		LikedAt:     like.LikedAt,
 	})
+}
+
+// queuedCandidates is how many candidates a review-queue row keeps.
+const queuedCandidates = 5
+
+// searchAborts reports whether a search error ends the whole run rather
+// than just this track: a rate limit or a dead grant affects every
+// remaining search. The pass and Rematch both decide with this, so the
+// two cannot disagree about which failures are fatal.
+func searchAborts(err error) bool {
+	return errors.Is(err, spotify.ErrRateLimited) || errors.Is(err, spotify.ErrUnauthorized)
+}
+
+// queueReason is the reason a search result below the auto bar is queued
+// under. Shared by the pass and Rematch, so a threshold rule changed in
+// one cannot leave the other queuing by the old one.
+func (t Thresholds) queueReason(best match.Scored, ok bool) string {
+	if ok && best.Score >= t.Review {
+		return sqlite.ReasonLowConfidence
+	}
+	return sqlite.ReasonNoMatch
+}
+
+// bestScore is the top candidate's score, or 0 with none.
+func bestScore(candidates []match.Scored) float64 {
+	if b, ok := bestOf(candidates); ok {
+		return b.Score
+	}
+	return 0
 }
 
 func bestOf(candidates []match.Scored) (match.Scored, bool) {

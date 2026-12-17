@@ -56,7 +56,7 @@ func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 	accountID int64, playlistID string, item sqlite.ReviewItem, chosen match.Scored,
 	log *slog.Logger,
 ) (bool, error) {
-	if item.Status == "approved" {
+	if item.Status == sqlite.StatusApproved {
 		return false, fmt.Errorf("track %d: %w", item.DifmTrackID, ErrAlreadyApproved)
 	}
 	synced, err := store.IsSynced(ctx, accountID, item.DifmTrackID, playlistID)
@@ -107,7 +107,7 @@ func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 	// caller read it, so a miss now means it vanished during this call —
 	// worth saying out loud rather than reporting an approval that did
 	// nothing.
-	found, err := store.ResolveReview(ctx, accountID, item.DifmTrackID, "approved")
+	found, err := store.ResolveReview(ctx, accountID, item.DifmTrackID, sqlite.StatusApproved)
 	if err != nil {
 		return added, err
 	}

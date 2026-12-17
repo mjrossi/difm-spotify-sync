@@ -297,7 +297,7 @@ func serveWhile(
 		return err
 	}
 	log.Info("status endpoints listening", "addr", srv.Addr.String(),
-		"routes", "/healthz /status.json")
+		"routes", "/healthz /status.json /metrics")
 	defer srv.stop(log)
 
 	// Cancelable so the server-died path can stop the sync loop rather

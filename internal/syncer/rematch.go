@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/mjrossi/difm-spotify-sync/internal/store/sqlite"
-	"github.com/mjrossi/difm-spotify-sync/pkg/spotify"
 )
 
 // RematchStats reports what one Rematch did.
@@ -87,7 +86,7 @@ func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchSt
 		if synced {
 			stats.Synced++
 			if !dryRun {
-				if _, err := e.Store.ResolveReview(ctx, e.Account.ID, item.DifmTrackID, "approved"); err != nil {
+				if _, err := e.Store.ResolveReview(ctx, e.Account.ID, item.DifmTrackID, sqlite.StatusApproved); err != nil {
 					return stats, err
 				}
 			}
@@ -100,7 +99,7 @@ func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchSt
 			// every remaining item, so stop; anything else is this item's
 			// problem. Either way the item is left as it was — a failed
 			// search is not a verdict, and must not overwrite one.
-			if errors.Is(err, spotify.ErrRateLimited) || errors.Is(err, spotify.ErrUnauthorized) {
+			if searchAborts(err) {
 				return stats, fmt.Errorf("spotify search: %w", err)
 			}
 			e.Log.Error("spotify search failed", "artist", item.Artist, "title", item.Title, "err", err)
@@ -128,7 +127,7 @@ func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchSt
 			if err != nil {
 				return stats, err
 			}
-			if current.Status != "pending" {
+			if current.Status != sqlite.StatusPending {
 				e.Log.Info("resolved elsewhere during rematch; leaving it",
 					"track", item.Artist+" - "+item.Title, "status", current.Status)
 				stats.Resolved++
@@ -137,14 +136,17 @@ func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchSt
 			// A write failure aborts rather than continuing: it is a
 			// playlist or database problem, not this item's, and every
 			// item after it would hit the same thing.
+			// added is meaningful even with an error: true means the POST
+			// landed, and the count must say so whatever failed after it.
 			added, err := AddReviewed(ctx, e.Spotify, e.Store, e.Account.ID, e.PlaylistID, item, best, e.Log)
+			switch {
+			case added:
+				stats.Added++
+			case err == nil:
+				stats.Recorded++
+			}
 			if err != nil {
 				return stats, err
-			}
-			if added {
-				stats.Added++
-			} else {
-				stats.Recorded++
 			}
 			continue
 		}
@@ -154,10 +156,7 @@ func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchSt
 		// results are noisy and market-dependent; replacing candidates a
 		// human may be about to pick with a worse set loses information
 		// and renumbers --candidate under someone who listed the queue.
-		var newBest float64
-		if ok {
-			newBest = best.Score
-		}
+		newBest := bestScore(candidates)
 		// Equal counts as not better: a refresh at the same score can still
 		// reorder candidates, which is the renumbering this rule avoids.
 		if newBest <= item.BestScore {
@@ -167,14 +166,10 @@ func (e *Engine) Rematch(ctx context.Context, limit int, dryRun bool) (RematchSt
 		if dryRun {
 			continue
 		}
-		reason := sqlite.ReasonNoMatch
-		if ok && best.Score >= e.Thresholds.Review {
-			reason = sqlite.ReasonLowConfidence
-		}
 		refreshed := item
-		refreshed.Candidates = topN(candidates, 5)
+		refreshed.Candidates = topN(candidates, queuedCandidates)
 		refreshed.BestScore = newBest
-		refreshed.Reason = reason
+		refreshed.Reason = e.Thresholds.queueReason(best, ok)
 		if err := e.Store.Enqueue(ctx, refreshed); err != nil {
 			return stats, err
 		}

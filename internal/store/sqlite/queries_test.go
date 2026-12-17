@@ -17,6 +17,17 @@ import (
 // stays because it is cheap and the incident was real, even if its stated
 // cause may not have been.
 func TestQueriesHaveNoQuotesInComments(t *testing.T) {
+	queryLines(t, func(f string, n int, line string) {
+		if c, ok := sqlComment(line); ok && strings.ContainsAny(c, `'"`) {
+			t.Errorf("%s:%d: quote character in a SQL comment: %q", f, n, strings.TrimSpace(c))
+		}
+	})
+}
+
+// queryLines calls fn for every line of every sqlc query file. Finding no
+// files is fatal, so neither guard can pass by checking nothing.
+func queryLines(t *testing.T, fn func(file string, lineNo int, line string)) {
+	t.Helper()
 	files, err := filepath.Glob("queries/*.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -30,9 +41,7 @@ func TestQueriesHaveNoQuotesInComments(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, line := range strings.Split(string(b), "\n") {
-			if c, ok := sqlComment(line); ok && strings.ContainsAny(c, `'"`) {
-				t.Errorf("%s:%d: quote character in a SQL comment: %q", f, i+1, strings.TrimSpace(c))
-			}
+			fn(f, i+1, line)
 		}
 	}
 }
@@ -68,27 +77,14 @@ func sqlComment(line string) (string, bool) {
 // carried em dashes for months without harm: the first sqlc.arg query
 // after one is what breaks.
 func TestQueriesAreASCII(t *testing.T) {
-	files, err := filepath.Glob("queries/*.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(files) == 0 {
-		t.Fatal("no query files found; if queries/ moved, update this test rather than deleting it")
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i, line := range strings.Split(string(b), "\n") {
-			for _, r := range line {
-				if r > unicode.MaxASCII {
-					t.Errorf("%s:%d: non-ASCII character %q; sqlc misplaces sqlc.arg rewrites after one", f, i+1, r)
-					break
-				}
+	queryLines(t, func(f string, n int, line string) {
+		for _, r := range line {
+			if r > unicode.MaxASCII {
+				t.Errorf("%s:%d: non-ASCII character %q; sqlc misplaces sqlc.arg rewrites after one", f, n, r)
+				return
 			}
 		}
-	}
+	})
 }
 
 func TestSQLComment(t *testing.T) {

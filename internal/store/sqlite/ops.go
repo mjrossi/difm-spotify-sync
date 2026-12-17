@@ -23,6 +23,14 @@ const (
 	ReasonSkipped       = "skipped"
 )
 
+// Review statuses. The schema CHECK makes a typo in a write fail loudly;
+// these exist for the comparisons, where a typo would fail silently.
+const (
+	StatusPending  = "pending"
+	StatusApproved = "approved"
+	StatusRejected = "rejected"
+)
+
 // Account is the resolved per-user configuration and sync state.
 type Account struct {
 	ID                  int64

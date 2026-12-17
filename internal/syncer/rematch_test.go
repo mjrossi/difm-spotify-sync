@@ -357,3 +357,23 @@ func TestRematch_NoLimitReportsNothingNotReached(t *testing.T) {
 		t.Errorf("stats = %+v, err %v; want NotReached 0 with no limit", stats, err)
 	}
 }
+
+// A ledger write that fails after the POST landed still counts the add:
+// the track is in the playlist, and a summary saying 0 added would send
+// the operator looking for something that happened.
+func TestRematch_CountsAnAddWhoseLedgerWriteFailed(t *testing.T) {
+	h := queuedByAPass(t, aLike(1, "DJ Rax", "Air Race (Spiritchaser Remix)", 480, feb))
+	h.searchResult["Air Race"] = []spotifyTrack{
+		{ID: "sp1", Artist: "DJ Rax", Title: "Air Race - Spiritchaser Remix", Seconds: 480},
+	}
+	h.exec(t, `CREATE TRIGGER fail_ledger BEFORE INSERT ON synced_tracks
+		BEGIN SELECT RAISE(ABORT, 'injected'); END`)
+
+	stats, err := h.Engine.Rematch(context.Background(), 0, false)
+	if err == nil {
+		t.Fatal("Rematch succeeded despite a failed ledger write")
+	}
+	if len(h.Added) != 1 || stats.Added != 1 || stats.Recorded != 0 {
+		t.Errorf("stats = %+v, posted %v; want the landed POST counted as added", stats, h.Added)
+	}
+}
