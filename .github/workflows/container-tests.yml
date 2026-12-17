@@ -112,14 +112,14 @@ jobs:
                   difm-spotify-sync:ci resync --all 2>&1) || status=$?
           echo "$out"
 
-          if printf '%s' "$out" | grep -q "unable to open database file"; then
+          if grep -q "unable to open database file" <<<"$out"; then
             echo "::error::/config is not writable by the service"
             exit 1
           fi
           # `resync --all` on a fresh volume reaches the account lookup,
           # which is as far as it can get without credentials. Anything
           # else means the image did not run.
-          if ! printf '%s' "$out" | grep -qE "no account|cleared the watermark"; then
+          if ! grep -qE "no account|cleared the watermark" <<<"$out"; then
             echo "::error::image did not run as expected (exit $status); output above"
             exit 1
           fi
@@ -197,7 +197,7 @@ jobs:
           # Without CAP_CHOWN the entrypoint cannot repair ownership.
           # Assert the failure rather than the exit code, since
           # `status --check` exits non-zero on a fresh volume regardless.
-          if ! printf '%s' "$out" | grep -qiE 'chown|permission denied|operation not permitted'; then
+          if ! grep -qiE 'chown|permission denied|operation not permitted' <<<"$out"; then
             echo "::error::expected a chown failure without CAP_CHOWN; got the output above"
             exit 1
           fi
@@ -225,7 +225,7 @@ jobs:
             -v "$vol:/config" \
             difm-spotify-sync:ci status --check 2>&1) || true
           echo "$out"
-          if ! printf '%s' "$out" | grep -qi 'permission denied'; then
+          if ! grep -qi 'permission denied' <<<"$out"; then
             echo "::error::expected a permission-denied traversal failure without CAP_DAC_OVERRIDE; got the output above"
             exit 1
           fi
@@ -248,7 +248,7 @@ jobs:
             -v "$vol:/config" \
             difm-spotify-sync:ci status --check 2>&1) || true
           echo "$out"
-          if ! printf '%s' "$out" | grep -qi 'setgroups\|su-exec'; then
+          if ! grep -qi 'setgroups\|su-exec' <<<"$out"; then
             echo "::error::expected su-exec to fail dropping privileges without CAP_SETUID/CAP_SETGID; got the output above"
             exit 1
           fi
@@ -291,8 +291,12 @@ jobs:
           docker run --rm -v difmsync-ci-hc-neg:/config \
             -e PUID=1234 -e PGID=1234 \
             --entrypoint /app/difmsync difm-spotify-sync:ci status --check || true
-          if ! docker run --rm -v difmsync-ci-hc-neg:/config alpine \
-                 find /config -user root -print | grep -q .; then
+          # Captured rather than piped into `grep -q`: under pipefail, grep
+          # exiting on the first match can SIGPIPE the writer and fail a
+          # check that actually passed.
+          rootowned=$(docker run --rm -v difmsync-ci-hc-neg:/config alpine \
+                 find /config -user root -print)
+          if [ -z "$rootowned" ]; then
             echo "::error::the negative control left nothing root-owned either;"
             echo "::error::this test can no longer tell the two apart"
             exit 1
@@ -410,7 +414,7 @@ jobs:
                   -e DIFMSYNC_LOG_FORMAT=text \
                   difm-spotify-sync:ci-arm64 resync --all 2>&1) || status=$?
           echo "$out"
-          if ! printf '%s' "$out" | grep -qE "no account|cleared the watermark"; then
+          if ! grep -qE "no account|cleared the watermark" <<<"$out"; then
             echo "::error::the arm64 image did not run as expected (exit $status)"
             exit 1
           fi

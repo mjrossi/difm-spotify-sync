@@ -25,9 +25,9 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v4
+      - uses: jdx/mise-action@v5
       - name: govulncheck
         run: |
           # Pinned rather than @latest: an unpinned `go run` of a remote
           # module executes whatever that tag points at today, inside CI.
-          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

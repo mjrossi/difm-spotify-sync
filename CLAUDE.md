@@ -86,6 +86,17 @@ mise files. Do not reintroduce a config file the operator has to copy.
 Add tooling by editing `mise.toml` rather than telling contributors to
 `brew install` things.
 
+Dependabot proposes bumps for `go.mod`, Actions and the `Dockerfile` base
+images, but **cannot see `mise.toml`**, so those pins only move when
+someone looks. `just outdated` is that look: it lists this project's
+mise pins and direct Go modules with newer releases. A Go bump touches
+four places — `mise.toml`, `go.mod`, the `Dockerfile` builder image and
+`.golangci.yml`'s `run.go` — and `TestGoVersionPinsAgree` checks the
+first three. One pin neither Dependabot nor `just outdated` sees is the
+`govulncheck@` version in `.github/workflows/govulncheck.yml`, a
+`go run` argument rather than a module or a mise tool; check it by hand
+(`go list -m -versions golang.org/x/vuln`) when bumping the rest.
+
 ## Go conventions
 
 - **Standard library first.** Pull a dependency only when stdlib genuinely
@@ -108,13 +119,21 @@ Add tooling by editing `mise.toml` rather than telling contributors to
   `migrations-sqlite/`, embedded via `//go:embed`.
 
   **Keep quote characters out of comments in the `.sql` files.** sqlc
-  v1.28 lexes an apostrophe inside a `--` comment as the start of a
+  v1.28 was observed to lex an apostrophe inside a `--` comment as the start of a
   string literal, which shifts every offset after it and silently
   truncates the generated SQL of that query and the one following. The
   result compiles and fails at runtime with `SQL logic error: incomplete
-  input`, from generated code nobody reads. Prose like "the daemon's
-  wait" is enough to trigger it. For the same reason, prefer a bound
-  parameter as a query's final token over a string literal.
+  input`, from generated code nobody reads. For the same reason, prefer a
+  bound parameter as a query's final token over a string literal.
+
+  The exact trigger is unknown. Rechecked at the sqlc 1.31 bump, minimal
+  reproductions of the documented shape — an apostrophe after `-- name:`,
+  inside a query body, or beside a final `''` literal — generated
+  correctly on **both** 1.28 and 1.31, so "fixed upstream" cannot be
+  concluded either. The rule therefore stays, and
+  `TestQueriesHaveNoQuotesInComments` enforces it for
+  `internal/store/sqlite/queries/`; on its first run it found three
+  comments already breaking it.
 - **Style:** golangci-lint v2 (`.golangci.yml`) is the single lint + format
   gate. `just lint` checks, `just fmt` applies. Note `misspell` is set to
   US English.
@@ -644,8 +663,9 @@ call through it, so the two cannot compute from different intervals and
 disagree. The declared default stays `45m` in the flag and the README
 table regardless — `TestConfigSurfaceIsDocumentedAndConsistent` compares
 those two, and the `Dockerfile` sets no override — and an empty `DIFMSYNC_STATUS_MAX_AGE=` counts as
-unset (`nonEmptyEnv`), because urfave/cli otherwise treats the variable
-existing at all, even empty, as the flag being set.
+unset (`nonEmptyEnv`). urfave/cli up to 3.13 treated the variable
+existing at all, even empty, as the flag being set; 3.15 no longer does,
+and the wrapper stays as a guard that does not depend on that.
 
 The row-count clause is a real part of the rule, not an implementation
 detail, so it is stated here rather than left to be discovered. At one

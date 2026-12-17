@@ -19,26 +19,26 @@
 
 [tools]
 # Patch-pinned so reproducibility > convenience.
-go = "1.26.7"
+go = "1.27.5"
 
 # Project tooling, pinned for the same reason.
-"aqua:sqlc-dev/sqlc" = "1.28.0"
-"aqua:pressly/goose" = "3.24.0"
-"aqua:casey/just" = "1.51.0"
+"aqua:sqlc-dev/sqlc" = "1.31.1"
+"aqua:pressly/goose" = "3.30.2"
+"aqua:casey/just" = "1.59.0"
 # The justfile's inspection recipes and docs/deploy.md shell out to
 # sqlite3; without it here, `mise install` leaves them failing with
 # "command not found".
-sqlite = "3.53.4"
+sqlite = "3.55.0"
 # golangci-lint v2 is the single lint + format gate for Go (govet +
 # staticcheck + gofumpt + goimports all bundled). Config lives in
 # .golangci.yml.
-"aqua:golangci/golangci-lint" = "2.12.2"
+"aqua:golangci/golangci-lint" = "2.16.0"
 # Workflow YAML is the one thing `just check` could not see, and a broken
 # workflow fails in a way that produces no logs — Actions rejects the file
 # rather than the step, so there is nothing to read. Deleting a MISE_ENV
 # entry once left an `env:` key with only a comment under it and did
 # exactly that.
-"aqua:rhysd/actionlint" = "1.7.7"
+"aqua:rhysd/actionlint" = "1.7.12"
 
 [env]
 # A variable belongs here only if it earns one of two jobs. Restating a

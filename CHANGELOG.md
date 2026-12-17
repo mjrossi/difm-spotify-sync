@@ -20,6 +20,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   nanoseconds (`7200000000000`). Anything parsing those fields as numbers
   needs to parse Go duration strings instead; text-format logs are
   unchanged.
+- The image is built with Go 1.27.5 on an `alpine:3.25` runtime (was
+  Go 1.26.7 on `alpine:3.22`), and every Go module and pinned tool is on
+  its current release, including the `govulncheck` CI runs (was 1.1.4).
+- If the status server fails while the sync loop is still running, an
+  error the loop returns while draining (an account lookup, the consent
+  wait, a token clear) is now logged at Warn instead of being dropped.
 
 ## [1.1.0] - 2026-09-25
 

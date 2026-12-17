@@ -90,6 +90,16 @@ tidy-check:
     mise exec -- go mod tidy
     git diff --exit-code -- go.mod go.sum
 
+# Dependabot covers go.mod, Actions and the Dockerfile base images, but
+# cannot see mise.toml, so the tool pins there fell a minor version or
+# more behind each without anything proposing a bump. This is the manual
+# check for those, plus direct Go modules for a single view.
+[group('build')]
+[doc('list mise tool pins and direct Go modules with newer versions')]
+outdated:
+    mise outdated --bump --no-global
+    mise exec -- go list -m -u -f '{{{{if and (not .Indirect) .Update}}{{{{.Path}} {{{{.Version}} -> {{{{.Update.Version}}{{{{end}}' all
+
 # ── run ───────────────────────────────────────────────
 
 # one sync pass, writing nothing — the intended first run

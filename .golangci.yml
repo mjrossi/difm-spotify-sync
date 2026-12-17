@@ -15,7 +15,7 @@
 version: "2"
 
 run:
-  go: "1.26"
+  go: "1.27"
   timeout: 5m
   tests: true
 
@@ -104,7 +104,11 @@ formatters:
   settings:
     gofumpt:
       module-path: github.com/mjrossi/difm-spotify-sync
-      extra-rules: true
+      # The two halves of what was `extra-rules: true` before
+      # golangci-lint 2.16 split it; same behaviour, named explicitly.
+      extra:
+        group-params: true
+        clothe-returns: true
     goimports:
       local-prefixes:
         - github.com/mjrossi/difm-spotify-sync

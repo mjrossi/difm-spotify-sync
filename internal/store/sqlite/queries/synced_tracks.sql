@@ -27,8 +27,8 @@ DELETE FROM synced_tracks WHERE account_id = ?;
 
 -- Read before ForgetSyncedTrack deletes the row. `resync --forget` has to
 -- clear both suppressors — the ledger row and the watermark — and the
--- watermark can only be rewound to the right point if the like's
--- timestamp is known first.
+-- watermark can only be rewound to the right point if the timestamp of the
+-- like is known first.
 -- name: GetSyncedTrackLikedAt :one
 -- :one already takes a single row; an explicit LIMIT here is rewritten
 -- by sqlc into invalid SQL.
