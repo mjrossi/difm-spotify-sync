@@ -48,16 +48,15 @@ func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 		return false, fmt.Errorf("read playlist before adding: %w", err)
 	}
 	added := !inPlaylist[chosen.ID]
+	msg := "already in playlist; recording"
 	if added {
 		if err := sp.AddToPlaylist(ctx, playlistID, []string{chosen.ID}); err != nil {
-			return false, err
+			return false, fmt.Errorf("add %s to playlist: %w", chosen.ID, err)
 		}
-		log.Info("added to playlist", "difm_track_id", item.DifmTrackID,
-			"spotify_id", chosen.ID, "track", chosen.Artist+" - "+chosen.Title)
-	} else {
-		log.Info("already in playlist; recording", "difm_track_id", item.DifmTrackID,
-			"spotify_id", chosen.ID, "track", chosen.Artist+" - "+chosen.Title)
+		msg = "added to playlist"
 	}
+	log.Info(msg, "difm_track_id", item.DifmTrackID,
+		"spotify_id", chosen.ID, "track", chosen.Artist+" - "+chosen.Title)
 
 	if err := store.RecordSynced(ctx, sqlite.SyncedTrack{
 		AccountID:      accountID,
@@ -70,7 +69,13 @@ func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 		MatchScore:     chosen.Score,
 		LikedAt:        item.LikedAt,
 	}); err != nil {
-		return added, err
+		// The state an operator most needs to tell apart: whether the
+		// track reached the playlist before the ledger write failed.
+		if added {
+			return added, fmt.Errorf("track %s was added to the playlist but not recorded "+
+				"(retrying records it without posting again): %w", chosen.ID, err)
+		}
+		return added, fmt.Errorf("record track %d in the ledger: %w", item.DifmTrackID, err)
 	}
 
 	// The bool is checked rather than discarded: the row existed when the

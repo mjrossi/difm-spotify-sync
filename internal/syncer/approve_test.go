@@ -202,3 +202,21 @@ func TestAddReviewed_VanishedRowAfterNoPostSaysSo(t *testing.T) {
 		t.Errorf("added=%v err=%v; want no add reported and the message to say so", added, err)
 	}
 }
+
+// A failed playlist read stops before anything is posted or written.
+func TestAddReviewed_FailedPlaylistReadWritesNothing(t *testing.T) {
+	h := newHarness(t, nil)
+	h.failPlaylistRead = true
+	item, chosen := queueItem(t, h, 7, "sp7")
+
+	added, err := addReviewed(h, item, chosen)
+	if err == nil || added || len(h.Added) != 0 {
+		t.Errorf("added=%v err=%v posted=%v; want an error and nothing posted", added, err, h.Added)
+	}
+	if n := h.ledgerCount(t); n != 0 {
+		t.Errorf("ledger rows = %d, want 0", n)
+	}
+	if p := h.pending(t); len(p) != 1 {
+		t.Errorf("pending = %d, want the item still pending", len(p))
+	}
+}
