@@ -1,0 +1,128 @@
+package syncer_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/mjrossi/difm-spotify-sync/internal/store/sqlite"
+	"github.com/mjrossi/difm-spotify-sync/internal/syncer"
+	"github.com/mjrossi/difm-spotify-sync/pkg/match"
+)
+
+// queueItem puts one low-confidence item on the review queue and returns
+// it as the store reads it back, which is what a caller of AddReviewed
+// holds.
+func queueItem(t *testing.T, h *harness, trackID int64, candidateID string) (sqlite.ReviewItem, match.Scored) {
+	t.Helper()
+	ctx := context.Background()
+	cand := match.Scored{Candidate: match.Candidate{ID: candidateID, Artist: "Artist", Title: "Title"}, Score: 0.7}
+	if err := h.Store.Enqueue(ctx, sqlite.ReviewItem{
+		AccountID:   h.Engine.Account.ID,
+		DifmTrackID: trackID,
+		Artist:      "Artist",
+		Title:       "Title",
+		Candidates:  []match.Scored{cand},
+		BestScore:   cand.Score,
+		Reason:      sqlite.ReasonLowConfidence,
+	}); err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	item, err := h.Store.GetReviewItem(ctx, h.Engine.Account.ID, trackID)
+	if err != nil {
+		t.Fatalf("get review item: %v", err)
+	}
+	return item, item.Candidates[0]
+}
+
+func addReviewed(h *harness, item sqlite.ReviewItem, chosen match.Scored) (bool, error) {
+	return syncer.AddReviewed(context.Background(), h.Engine.Spotify, h.Store,
+		h.Engine.Account.ID, h.Engine.PlaylistID, item, chosen, h.Engine.Log)
+}
+
+func TestAddReviewed_AddsRecordsAndResolves(t *testing.T) {
+	h := newHarness(t, nil)
+	item, chosen := queueItem(t, h, 7, "sp7")
+
+	added, err := addReviewed(h, item, chosen)
+	if err != nil {
+		t.Fatalf("AddReviewed: %v", err)
+	}
+	if !added || len(h.Added) != 1 || h.Added[0] != "spotify:track:sp7" {
+		t.Fatalf("added=%v, posted %v; want one add of sp7", added, h.Added)
+	}
+	if n := h.ledgerCount(t); n != 1 {
+		t.Errorf("ledger rows = %d, want 1", n)
+	}
+	if p := h.pending(t); len(p) != 0 {
+		t.Errorf("still pending: %+v", p)
+	}
+}
+
+// A track already in the playlist is recorded and resolved without a
+// second POST — the reconciliation rule every write path follows.
+func TestAddReviewed_AlreadyInPlaylistIsRecordedNotReAdded(t *testing.T) {
+	h := newHarness(t, nil)
+	h.inPlaylist = []string{"sp7"}
+	item, chosen := queueItem(t, h, 7, "sp7")
+
+	added, err := addReviewed(h, item, chosen)
+	if err != nil {
+		t.Fatalf("AddReviewed: %v", err)
+	}
+	if added || len(h.Added) != 0 {
+		t.Fatalf("added=%v, posted %v; want no write", added, h.Added)
+	}
+	if n := h.ledgerCount(t); n != 1 {
+		t.Errorf("ledger rows = %d, want 1", n)
+	}
+	if p := h.pending(t); len(p) != 0 {
+		t.Errorf("still pending: %+v", p)
+	}
+}
+
+// Invariant 1: a failed Spotify write leaves neither a ledger row nor a
+// resolved queue item, so the approval can simply be retried.
+func TestAddReviewed_FailedAddLeavesNoLedgerAndItemPending(t *testing.T) {
+	h := newHarness(t, nil)
+	h.failAdd = true
+	item, chosen := queueItem(t, h, 7, "sp7")
+
+	if _, err := addReviewed(h, item, chosen); err == nil {
+		t.Fatal("AddReviewed succeeded despite a failed playlist write")
+	}
+	if n := h.ledgerCount(t); n != 0 {
+		t.Errorf("ledger rows = %d after a failed add, want 0", n)
+	}
+	if p := h.pending(t); len(p) != 1 {
+		t.Errorf("pending = %d after a failed add, want the item still pending", len(p))
+	}
+}
+
+// The ledger precedes the queue status: if recording fails after the
+// add, the item stays pending, and re-approving finds the track already
+// present and records it rather than adding it twice.
+func TestAddReviewed_FailedLedgerWriteLeavesItemPendingAndRetryIsSafe(t *testing.T) {
+	h := newHarness(t, nil)
+	item, chosen := queueItem(t, h, 7, "sp7")
+	h.exec(t, `CREATE TRIGGER fail_ledger BEFORE INSERT ON synced_tracks
+		BEGIN SELECT RAISE(ABORT, 'injected'); END`)
+
+	if _, err := addReviewed(h, item, chosen); err == nil {
+		t.Fatal("AddReviewed succeeded despite a failed ledger write")
+	}
+	if p := h.pending(t); len(p) != 1 {
+		t.Fatalf("pending = %d after a failed ledger write, want 1", len(p))
+	}
+
+	h.exec(t, `DROP TRIGGER fail_ledger`)
+	added, err := addReviewed(h, item, chosen)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if added || len(h.Added) != 1 {
+		t.Errorf("retry added=%v, total posts %d; want the retry to record without re-adding", added, len(h.Added))
+	}
+	if n := h.ledgerCount(t); n != 1 {
+		t.Errorf("ledger rows = %d after retry, want 1", n)
+	}
+}

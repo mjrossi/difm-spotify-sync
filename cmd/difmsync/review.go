@@ -9,6 +9,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/mjrossi/difm-spotify-sync/internal/store/sqlite"
+	"github.com/mjrossi/difm-spotify-sync/internal/syncer"
 	"github.com/mjrossi/difm-spotify-sync/pkg/spotify"
 )
 
@@ -116,48 +117,11 @@ func approveReview(ctx context.Context, c *cli.Command, store *sqlite.Store,
 		return err
 	}
 
-	// Same reconciliation rule as a sync pass: check the live playlist
-	// before writing, so approving something already present records it
-	// rather than duplicating it.
-	inPlaylist, err := sp.PlaylistTrackIDs(ctx, account.SpotifyPlaylistID)
-	if err != nil {
-		return fmt.Errorf("read playlist before approving: %w", err)
-	}
-	if !inPlaylist[chosen.ID] {
-		if err := sp.AddToPlaylist(ctx, account.SpotifyPlaylistID, []string{chosen.ID}); err != nil {
-			return err
-		}
-		log.Info("approved and added", "track", chosen.Artist+" - "+chosen.Title)
-	} else {
-		log.Info("approved; already in playlist", "track", chosen.Artist+" - "+chosen.Title)
-	}
-
-	// Ledger before queue status, matching the sync pass's ordering: a
-	// crash here re-approves rather than losing the record of the add.
-	if err := store.RecordSynced(ctx, sqlite.SyncedTrack{
-		AccountID:      account.ID,
-		DifmTrackID:    item.DifmTrackID,
-		DifmVoteID:     item.DifmVoteID,
-		SpotifyTrackID: chosen.ID,
-		PlaylistID:     account.SpotifyPlaylistID,
-		Artist:         item.Artist,
-		Title:          item.Title,
-		MatchScore:     chosen.Score,
-		LikedAt:        item.LikedAt,
-	}); err != nil {
+	// syncer.AddReviewed owns the playlist, ledger, queue-status ordering,
+	// so every path that resolves a queued item shares one implementation.
+	if _, err := syncer.AddReviewed(ctx, sp, store, account.ID, account.SpotifyPlaylistID,
+		item, chosen, log); err != nil {
 		return err
-	}
-	// The bool is checked rather than discarded: this is the one caller
-	// the return value was added for. Reaching here means GetReviewItem
-	// found the row, so a miss now means it vanished mid-command — worth
-	// saying out loud rather than reporting an approval that did nothing.
-	found, err := store.ResolveReview(ctx, account.ID, trackID, "approved")
-	if err != nil {
-		return err
-	}
-	if !found {
-		return fmt.Errorf("review row for track %d disappeared before it could be approved "+
-			"(the track was added to the playlist and recorded in the ledger)", trackID)
 	}
 	fmt.Printf("approved %d -> %s — %s\n", trackID, chosen.Artist, chosen.Title)
 	return nil
