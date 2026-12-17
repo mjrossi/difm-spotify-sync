@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -964,5 +965,55 @@ func TestJSONLogsWriteDurationsReadably(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("log output lacks %s:\n%s", want, out)
 		}
+	}
+}
+
+// runCLIOut is runCLI with stdout captured, for commands whose output is
+// the point.
+func runCLIOut(t *testing.T, dbPath string, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	app := newApp()
+	app.Writer = &out
+	full := append([]string{"difmsync", "--db-path", dbPath}, args...)
+	err := app.Run(context.Background(), full)
+	return out.String(), err
+}
+
+// The ledger exists to hand an operator the id `resync --forget` takes,
+// so the id has to be in the output, and a search that misses has to say
+// so rather than print an empty table.
+func TestLedgerShowsTheIDResyncNeeds(t *testing.T) {
+	dbPath, _ := seed(t)
+
+	out, err := runCLIOut(t, dbPath, "ledger", "--search=t")
+	if err != nil {
+		t.Fatalf("ledger: %v", err)
+	}
+	if !strings.Contains(out, "7 ") || !strings.Contains(out, "resync --forget") {
+		t.Errorf("ledger output lacks the DI.fm id or the hint:\n%s", out)
+	}
+
+	out, err = runCLIOut(t, dbPath, "ledger", "--search=absent")
+	if err != nil {
+		t.Fatalf("ledger: %v", err)
+	}
+	if !strings.Contains(out, `no synced track matches "absent"`) {
+		t.Errorf("a missed search should say so, got:\n%s", out)
+	}
+
+	out, err = runCLIOut(t, dbPath, "ledger", "--json")
+	if err != nil {
+		t.Fatalf("ledger --json: %v", err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		t.Fatalf("ledger --json is not JSON: %v\n%s", err, out)
+	}
+	if len(rows) != 1 || rows[0]["difm_track_id"] != float64(7) {
+		t.Errorf("ledger --json = %v, want the one seeded row", rows)
+	}
+	if _, leaked := rows[0]["AccountID"]; leaked {
+		t.Error("ledger --json published a store field name")
 	}
 }

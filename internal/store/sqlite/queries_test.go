@@ -5,19 +5,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 // TestQueriesHaveNoQuotesInComments enforces the rule CLAUDE.md states
 // for the sqlc query files: no quote characters inside a `--` comment.
 //
-// sqlc v1.28 once lexed such a quote as the start of a string literal,
-// shifting every offset after it and truncating the generated SQL of
-// that query and the next. The result compiled and failed only at
-// runtime, with "SQL logic error: incomplete input", from generated code
-// nobody reads. Minimal reproductions of the documented shape no longer
-// trigger it on 1.28 or 1.31, so the exact trigger is unknown — which is
-// the reason to keep the rule rather than drop it, and to enforce it here
-// rather than trust a paragraph to be remembered.
+// This is the rule as first written, after an August 2026 incident blamed
+// on an apostrophe. That trigger has never been reproduced, on sqlc 1.28
+// or 1.31; the one that has is TestQueriesAreASCII below. The quote check
+// stays because it is cheap and the incident was real, even if its stated
+// cause may not have been.
 func TestQueriesHaveNoQuotesInComments(t *testing.T) {
 	files, err := filepath.Glob("queries/*.sql")
 	if err != nil {
@@ -57,6 +55,40 @@ func sqlComment(line string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// TestQueriesAreASCII pins the sqlc offset bug that was actually
+// reproduced. A non-ASCII character in a query file — an em dash in a
+// comment was enough — shifts every byte offset after it, and sqlc's
+// rewrite of sqlc.arg() into a numbered parameter then lands a few bytes
+// off. In every reproduced case sqlc refused the edited query, but nothing
+// guarantees a shifted edit cannot happen to parse, which would generate
+// wrong SQL silently — the failure the original rule describes. A query
+// using only bare `?` parameters is not rewritten, which is how the files
+// carried em dashes for months without harm: the first sqlc.arg query
+// after one is what breaks.
+func TestQueriesAreASCII(t *testing.T) {
+	files, err := filepath.Glob("queries/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatal("no query files found; if queries/ moved, update this test rather than deleting it")
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(b), "\n") {
+			for _, r := range line {
+				if r > unicode.MaxASCII {
+					t.Errorf("%s:%d: non-ASCII character %q; sqlc misplaces sqlc.arg rewrites after one", f, i+1, r)
+					break
+				}
+			}
+		}
+	}
 }
 
 func TestSQLComment(t *testing.T) {

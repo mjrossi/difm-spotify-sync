@@ -177,6 +177,39 @@ func (s *Store) CountSynced(ctx context.Context, accountID int64) (int64, error)
 	return n, opErr("CountSynced", err)
 }
 
+// ListSynced returns ledger rows, newest like first, whose artist or title
+// contains search (case-insensitive for ASCII; empty matches all). It is
+// how an operator finds the DI.fm id `resync --forget` needs without
+// reaching for sqlite3, which the image does not ship.
+func (s *Store) ListSynced(ctx context.Context, accountID int64, search string, limit int) ([]SyncedTrack, error) {
+	rows, err := s.q.ListSyncedTracks(ctx, sqlitegen.ListSyncedTracksParams{
+		AccountID: accountID,
+		Search:    search,
+		RowLimit:  int64(limit),
+	})
+	if err != nil {
+		return nil, opErr("ListSynced", err)
+	}
+	out := make([]SyncedTrack, 0, len(rows))
+	for _, r := range rows {
+		t := SyncedTrack{
+			AccountID:      accountID,
+			DifmTrackID:    r.DifmTrackID,
+			DifmVoteID:     r.DifmVoteID,
+			SpotifyTrackID: r.SpotifyTrackID,
+			PlaylistID:     r.PlaylistID,
+			Artist:         r.Artist,
+			Title:          r.Title,
+			MatchScore:     r.MatchScore,
+		}
+		if ts, err := time.Parse(TimeFormat, r.LikedAt); err == nil {
+			t.LikedAt = ts.UTC()
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
 // opErr tags a generated query's error with the store method that ran it.
 // sqlc errors name neither, so without this a failure reads as a bare
 // "sql: no rows in result set" with nothing to locate it by.

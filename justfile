@@ -152,11 +152,8 @@ migrate-status:
 
 [group('ops')]
 [doc('list synced tracks with their DI.fm ids (needed by resync-track)')]
-ledger:
-    @mise exec -- bash -cu 'sqlite3 -header -column "$DIFMSYNC_DB_PATH" "$1"' -- \
-        "select difm_track_id, artist, substr(title,1,40) as title, \
-                round(match_score,3) as score, substr(added_at,1,10) as added \
-         from synced_tracks order by liked_at desc;"
+ledger *ARGS:
+    mise exec -- go run ./cmd/difmsync ledger {{ARGS}}
 
 # Clears the track's ledger row AND rewinds the watermark. Both suppress a
 # re-add, and clearing only the ledger is a silent no-op — the watermark

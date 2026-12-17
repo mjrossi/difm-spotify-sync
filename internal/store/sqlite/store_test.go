@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/pressly/goose/v3"
 
 	migrations "github.com/mjrossi/difm-spotify-sync/migrations-sqlite"
@@ -1123,5 +1125,56 @@ func TestReviewQueueCarriesISRC(t *testing.T) {
 	got, err := s.GetReviewItem(ctx, acct.ID, 42)
 	if err != nil || got.ISRC != item.ISRC {
 		t.Fatalf("GetReviewItem ISRC = %q, %v; want the refreshed %q", got.ISRC, err, item.ISRC)
+	}
+}
+
+func TestListSyncedSearchesArtistAndTitle(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	acct, err := s.EnsureAccount(ctx, "default", "111", "p")
+	if err != nil {
+		t.Fatalf("EnsureAccount: %v", err)
+	}
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	for i, tr := range []struct{ artist, title string }{
+		{"Above & Beyond", "Sun & Moon"},
+		{"Armin van Buuren", "Blah Blah Blah"},
+		{"Moonbeam", "Disappear"},
+		{"Ilan Bluestone", "100%_literal"},
+	} {
+		if err := s.RecordSynced(ctx, sqlite.SyncedTrack{
+			AccountID: acct.ID, DifmTrackID: int64(i + 1), SpotifyTrackID: fmt.Sprint("sp", i),
+			PlaylistID: "p", Artist: tr.artist, Title: tr.title, LikedAt: base.AddDate(0, 0, i),
+		}); err != nil {
+			t.Fatalf("RecordSynced: %v", err)
+		}
+	}
+	ids := func(search string, limit int) []int64 {
+		t.Helper()
+		got, err := s.ListSynced(ctx, acct.ID, search, limit)
+		if err != nil {
+			t.Fatalf("ListSynced(%q): %v", search, err)
+		}
+		out := []int64{}
+		for _, g := range got {
+			out = append(out, g.DifmTrackID)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		search string
+		limit  int
+		want   []int64
+	}{
+		{"", 10, []int64{4, 3, 2, 1}}, // empty matches all, newest like first
+		{"MOON", 10, []int64{3, 1}},   // case-insensitive, artist or title
+		{"%", 10, []int64{4}},         // a wildcard character is literal
+		{"_", 10, []int64{4}},
+		{"", 2, []int64{4, 3}},
+		{"nothing like it", 10, []int64{}},
+	} {
+		if diff := cmp.Diff(tc.want, ids(tc.search, tc.limit)); diff != "" {
+			t.Errorf("ListSynced(%q, %d) (-want +got):\n%s", tc.search, tc.limit, diff)
+		}
 	}
 }

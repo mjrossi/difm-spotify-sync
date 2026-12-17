@@ -118,22 +118,33 @@ first three. One pin neither Dependabot nor `just outdated` sees is the
   `internal/store/sqlite/gen/`. Schema changes are goose migrations in
   `migrations-sqlite/`, embedded via `//go:embed`.
 
-  **Keep quote characters out of comments in the `.sql` files.** sqlc
-  v1.28 was observed to lex an apostrophe inside a `--` comment as the start of a
-  string literal, which shifts every offset after it and silently
-  truncates the generated SQL of that query and the one following. The
-  result compiles and fails at runtime with `SQL logic error: incomplete
-  input`, from generated code nobody reads. For the same reason, prefer a
-  bound parameter as a query's final token over a string literal.
+  **Keep the query files ASCII-only.** A non-ASCII character anywhere
+  in a `.sql` file under `queries/` (an em dash in a comment is enough)
+  shifts the byte offsets sqlc edits at, so its rewrite of `sqlc.arg()`
+  into a numbered parameter lands a few bytes off. Reproduced on both
+  sqlc 1.28 and 1.31. So far it has always produced a loud "edited query
+  syntax is invalid" at `just gen`, but a shifted edit that happens to
+  parse would generate wrong SQL silently. Queries that use only bare `?`
+  are never rewritten, which is why the files carried em dashes for
+  months without harm: the first `sqlc.arg` query after one is what
+  broke. `TestQueriesAreASCII` enforces this. (Go code and Markdown are
+  unaffected; write prose there as usual.)
 
-  The exact trigger is unknown. Rechecked at the sqlc 1.31 bump, minimal
-  reproductions of the documented shape — an apostrophe after `-- name:`,
-  inside a query body, or beside a final `''` literal — generated
-  correctly on **both** 1.28 and 1.31, so "fixed upstream" cannot be
-  concluded either. The rule therefore stays, and
-  `TestQueriesHaveNoQuotesInComments` enforces it for
-  `internal/store/sqlite/queries/`; on its first run it found three
-  comments already breaking it.
+  **Also keep quote characters out of comments in those files.** This
+  is the rule as first written, after an August 2026 incident with
+  `SQL logic error: incomplete input` at runtime that was blamed on an
+  apostrophe in a comment. That trigger has never been reproduced: at
+  the sqlc 1.31 bump, an apostrophe after `-- name:`, inside a query
+  body, or beside a final `''` literal generated correctly on both 1.28
+  and 1.31, and an apostrophe beside `sqlc.arg` in an ASCII-only file
+  did too. The non-ASCII offset bug above is the more likely cause. The
+  quote rule stays because it costs nothing, and
+  `TestQueriesHaveNoQuotesInComments` enforces it; on its first run it
+  found three comments already breaking it.
+
+  sqlc's SQLite grammar also rejects `LIKE ? ESCAPE '\'`, so a
+  substring search uses `instr(lower(col), lower(?)) > 0`, which needs
+  no escaping (see `ListSyncedTracks`).
 - **Style:** golangci-lint v2 (`.golangci.yml`) is the single lint + format
   gate. `just lint` checks, `just fmt` applies. Note `misspell` is set to
   US English.

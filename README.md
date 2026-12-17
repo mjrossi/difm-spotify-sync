@@ -240,6 +240,7 @@ the same name.
 difmsync auth      # one-time Spotify consent; --manual to skip the listener
 difmsync sync      # one pass; --dry-run to write nothing; --loop to run forever
 difmsync review    # inspect and resolve the review queue
+difmsync ledger    # what has been added, with DI.fm ids; --search to filter
 difmsync resync    # reset sync state so past likes are re-evaluated
 difmsync status    # ledger totals, pending count, watermark, recent runs
 difmsync backup    # consistent snapshot of the database
@@ -310,12 +311,10 @@ Adding `--all` is not a stronger version of the same thing: it clears the
 watermark entirely, re-reading all of history instead of the one track named.
 
 A track id that is not in the ledger is reported rather than silently
-ignored, so a wrong guess is cheap. To look one up, query the database —
-the image ships no `sqlite3`, so run it on the host against a bind mount or
-a `difmsync backup` snapshot:
+ignored, so a wrong guess is cheap. To look one up:
 
 ```sh
-sqlite3 difmsync.db 'select difm_track_id, artist, title from synced_tracks'
+difmsync ledger --search=<artist or title>   # DI.fm id, liked date, score, Spotify id
 ```
 
 `difmsync resync --forget-all` clears the whole ledger. This is safe: each pass
