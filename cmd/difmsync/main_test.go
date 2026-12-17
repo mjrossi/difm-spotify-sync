@@ -1041,3 +1041,11 @@ func TestReviewApproveRefusesAnAlbumLink(t *testing.T) {
 		t.Fatalf("err = %v, want it to say an album link is not a track", err)
 	}
 }
+
+func TestReviewRematchRequiresCredentials(t *testing.T) {
+	dbPath, _ := seed(t)
+	err := runCLI(t, dbPath, "review", "--rematch")
+	if err == nil || !strings.Contains(err.Error(), "credentials") {
+		t.Fatalf("err = %v, want it to name the missing credentials", err)
+	}
+}

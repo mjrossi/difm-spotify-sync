@@ -227,6 +227,13 @@ adding. When none of the candidates is right — or the like went unmatched
 entirely — find the track on Spotify yourself and pass its share link:
 `difmsync review --approve=<track-id> --spotify=https://open.spotify.com/track/…`.
 
+Spotify's catalog grows, so a like that had no good match when it arrived may
+have one later. `difmsync review --rematch` searches again for every pending
+item (DJ mixes excepted), adds those that now clear `--auto-threshold`, and
+refreshes the candidates of the rest; `--dry-run` reports without writing. It
+does not touch the watermark or the sync history, so it never makes the
+healthcheck green on its own.
+
 Two details carry most of the weight. **Runtime** is the strongest signal
 available — an extended mix and a radio edit of the same track differ by
 minutes — and **artist similarity gates the total score**, because a title
@@ -241,7 +248,7 @@ the same name.
 ```sh
 difmsync auth      # one-time Spotify consent; --manual to skip the listener
 difmsync sync      # one pass; --dry-run to write nothing; --loop to run forever
-difmsync review    # inspect and resolve the review queue
+difmsync review    # inspect and resolve the review queue; --rematch to search again
 difmsync ledger    # what has been added, with DI.fm ids; --search to filter
 difmsync resync    # reset sync state so past likes are re-evaluated
 difmsync status    # ledger totals, pending count, watermark, recent runs

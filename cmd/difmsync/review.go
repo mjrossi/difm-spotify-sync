@@ -29,6 +29,11 @@ func reviewCommand() *cli.Command {
 				Usage: "with --approve: add this track instead of a candidate (share link, spotify:track: URI or id)",
 			},
 			&cli.IntFlag{Name: "reject", Usage: "mark a DI.fm track id rejected"},
+			&cli.BoolFlag{
+				Name:  "rematch",
+				Usage: "search Spotify again for pending items; add those that now clear --auto-threshold (up to --limit)",
+			},
+			&cli.BoolFlag{Name: "dry-run", Usage: "with --rematch: report what would change, write nothing"},
 			jsonFlag("emit JSON instead of a table"),
 		},
 		Action: func(ctx context.Context, c *cli.Command) error {
@@ -38,6 +43,9 @@ func reviewCommand() *cli.Command {
 					return err
 				}
 
+				if c.Bool("rematch") {
+					return rematchReview(ctx, c, store, account)
+				}
 				if id := c.Int("approve"); id != 0 {
 					return approveReview(ctx, c, store, account, int64(id))
 				}
@@ -158,4 +166,53 @@ func approveReview(ctx context.Context, c *cli.Command, store *sqlite.Store,
 	}
 	fmt.Printf("approved %d -> %s — %s\n", trackID, chosen.Artist, chosen.Title)
 	return nil
+}
+
+// rematchReview re-searches the pending queue. See syncer.Engine.Rematch
+// for what it does and, as importantly, what it leaves alone.
+func rematchReview(ctx context.Context, c *cli.Command, store *sqlite.Store, account sqlite.Account) error {
+	if err := requireFlags(c, "spotify-client-id", "spotify-client-secret"); err != nil {
+		return fmt.Errorf("rematching searches Spotify, so credentials are needed: %w", err)
+	}
+	log := newLogger(c)
+	auth := spotify.NewAuthenticator(c.String("spotify-client-id"),
+		c.String("spotify-client-secret"), c.String("spotify-redirect-url"))
+	sp, err := auth.Client(ctx, account.SpotifyRefreshToken, func(tok string) error {
+		return store.SetSpotifyRefreshToken(ctx, account.ID, tok)
+	})
+	if err != nil {
+		return err
+	}
+
+	// Only what Rematch uses. buildEngine would also read the sync
+	// command's backup flags, which this command does not have and a
+	// rematch never touches.
+	engine := &syncer.Engine{
+		Spotify:    sp,
+		Store:      store,
+		Account:    account,
+		PlaylistID: account.SpotifyPlaylistID,
+		Thresholds: syncer.Thresholds{
+			Auto:   c.Float("auto-threshold"),
+			Review: c.Float("review-threshold"),
+		},
+		Log: log,
+	}
+	dry := c.Bool("dry-run")
+	stats, err := engine.Rematch(ctx, c.Int("limit"), dry)
+
+	verb := "added"
+	if dry {
+		verb = "would add"
+	}
+	fmt.Fprintf(c.Root().Writer, "%d re-searched, %d %s, %d still pending (%d with a better candidate than before)",
+		stats.Searched, stats.Added, verb, stats.StillPending, stats.Improved)
+	if stats.Recorded > 0 {
+		fmt.Fprintf(c.Root().Writer, ", %d recorded (already in the playlist)", stats.Recorded)
+	}
+	if stats.Failed > 0 {
+		fmt.Fprintf(c.Root().Writer, ", %d could not be searched", stats.Failed)
+	}
+	fmt.Fprintln(c.Root().Writer)
+	return err
 }
