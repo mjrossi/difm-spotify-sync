@@ -92,7 +92,10 @@ someone looks. `just outdated` is that look: it lists this project's
 mise pins and direct Go modules with newer releases. A Go bump touches
 four places — `mise.toml`, `go.mod`, the `Dockerfile` builder image and
 `.golangci.yml`'s `run.go` — and `TestGoVersionPinsAgree` checks the
-first three.
+first three. One pin neither Dependabot nor `just outdated` sees is the
+`govulncheck@` version in `.github/workflows/govulncheck.yml`, a
+`go run` argument rather than a module or a mise tool; check it by hand
+(`go list -m -versions golang.org/x/vuln`) when bumping the rest.
 
 ## Go conventions
 
@@ -116,7 +119,7 @@ first three.
   `migrations-sqlite/`, embedded via `//go:embed`.
 
   **Keep quote characters out of comments in the `.sql` files.** sqlc
-  v1.28 lexes an apostrophe inside a `--` comment as the start of a
+  v1.28 was observed to lex an apostrophe inside a `--` comment as the start of a
   string literal, which shifts every offset after it and silently
   truncates the generated SQL of that query and the one following. The
   result compiles and fails at runtime with `SQL logic error: incomplete
