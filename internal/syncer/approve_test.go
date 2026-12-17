@@ -2,6 +2,7 @@ package syncer_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/mjrossi/difm-spotify-sync/internal/store/sqlite"
@@ -124,5 +125,25 @@ func TestAddReviewed_FailedLedgerWriteLeavesItemPendingAndRetryIsSafe(t *testing
 	}
 	if n := h.ledgerCount(t); n != 1 {
 		t.Errorf("ledger rows = %d after retry, want 1", n)
+	}
+}
+
+// The queue row vanishing between the caller reading it and AddReviewed
+// resolving it must be an error, not a reported approval that did
+// nothing, and the error must say truthfully whether the track was posted.
+func TestAddReviewed_VanishedRowIsAnError(t *testing.T) {
+	h := newHarness(t, nil)
+	item, chosen := queueItem(t, h, 7, "sp7")
+	h.exec(t, `DELETE FROM review_queue WHERE difm_track_id = 7`)
+
+	added, err := addReviewed(h, item, chosen)
+	if err == nil {
+		t.Fatal("AddReviewed reported success for a row that no longer exists")
+	}
+	if !added || !strings.Contains(err.Error(), "was added to the playlist") {
+		t.Errorf("added=%v err=%v; want the add reported, since it happened", added, err)
+	}
+	if n := h.ledgerCount(t); n != 1 {
+		t.Errorf("ledger = %d, want the add recorded even though the row vanished", n)
 	}
 }

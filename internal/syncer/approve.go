@@ -21,11 +21,13 @@ import (
 // by adding it goes through here, so the ordering has one implementation
 // rather than one per entry point.
 //
-// The live playlist is read on every call, not passed in. A daemon pass
-// may write to the same playlist from another process, and a caller
-// resolving several items in a row may resolve two to the same track; a
-// set read once and carried along would duplicate in both cases, and an
-// add-only sync never removes the duplicate.
+// The live playlist is read on every call, not passed in. A caller
+// resolving several items in a row may resolve two to the same track, and
+// a set read once and carried along would post it twice; reading per call
+// closes that. A daemon pass writing from another process is only
+// narrowed, not closed: it can still land in the gap between this read
+// and the add. An add-only sync never removes a duplicate, so the read is
+// worth its one request.
 func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 	accountID int64, playlistID string, item sqlite.ReviewItem, chosen match.Scored,
 	log *slog.Logger,
@@ -66,8 +68,12 @@ func AddReviewed(ctx context.Context, sp *spotify.Client, store *sqlite.Store,
 		return added, err
 	}
 	if !found {
+		where := "was already in the playlist"
+		if added {
+			where = "was added to the playlist"
+		}
 		return added, fmt.Errorf("review row for track %d disappeared before it could be approved "+
-			"(the track was added to the playlist and recorded in the ledger)", item.DifmTrackID)
+			"(the track %s and is recorded in the ledger)", item.DifmTrackID, where)
 	}
 	return added, nil
 }

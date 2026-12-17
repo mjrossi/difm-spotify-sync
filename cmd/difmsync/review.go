@@ -117,8 +117,7 @@ func approveReview(ctx context.Context, c *cli.Command, store *sqlite.Store,
 		return err
 	}
 
-	// syncer.AddReviewed owns the playlist, ledger, queue-status ordering,
-	// so every path that resolves a queued item shares one implementation.
+	// syncer.AddReviewed owns the playlist, ledger, queue-status ordering.
 	if _, err := syncer.AddReviewed(ctx, sp, store, account.ID, account.SpotifyPlaylistID,
 		item, chosen, log); err != nil {
 		return err
