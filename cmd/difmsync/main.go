@@ -378,10 +378,13 @@ func requireAccount(ctx context.Context, c *cli.Command, store *sqlite.Store) (s
 }
 
 // nonEmptyEnv is cli.EnvVars with one difference: a variable that is
-// present but empty counts as absent. urfave/cli marks a flag set the
-// moment the variable exists, even when the value is "" and the parse is
-// skipped, so DIFMSYNC_STATUS_MAX_AGE= in a compose file or .env.local
-// would silently pin max-age to the declared 45m instead of deriving it.
+// present but empty counts as absent. urfave/cli up to 3.13 marked a flag
+// set the moment the variable existed, even when the value was "" and the
+// parse was skipped, so DIFMSYNC_STATUS_MAX_AGE= in a compose file or
+// .env.local silently pinned max-age to the declared 45m instead of
+// deriving it. 3.15 skips an empty source itself; this stays as a guard
+// that does not depend on the library version, since a regression there
+// would be silent, and the empty-env test pins the behavior either way.
 type nonEmptyEnv string
 
 func (e nonEmptyEnv) Lookup() (string, bool) {

@@ -9,7 +9,7 @@
 # is only possible because CGO_ENABLED=0 holds — modernc.org/sqlite is
 # pure Go — which is the same property that makes the binary static.
 #
-# Patch-pinned to match mise.toml and go.mod. A floating `1.26-alpine`
+# Patch-pinned to match mise.toml and go.mod. A floating `1.27-alpine`
 # would build the release artifact on a different toolchain than
 # `just check` verified.
 #

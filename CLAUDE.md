@@ -660,8 +660,9 @@ call through it, so the two cannot compute from different intervals and
 disagree. The declared default stays `45m` in the flag and the README
 table regardless — `TestConfigSurfaceIsDocumentedAndConsistent` compares
 those two, and the `Dockerfile` sets no override — and an empty `DIFMSYNC_STATUS_MAX_AGE=` counts as
-unset (`nonEmptyEnv`), because urfave/cli otherwise treats the variable
-existing at all, even empty, as the flag being set.
+unset (`nonEmptyEnv`). urfave/cli up to 3.13 treated the variable
+existing at all, even empty, as the flag being set; 3.15 no longer does,
+and the wrapper stays as a guard that does not depend on that.
 
 The row-count clause is a real part of the rule, not an implementation
 detail, so it is stated here rather than left to be discovered. At one
