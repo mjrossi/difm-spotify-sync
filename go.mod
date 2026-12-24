@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/google/go-cmp v0.7.0
 	github.com/pressly/goose/v3 v3.30.2
-	github.com/urfave/cli/v3 v3.15.2
+	github.com/urfave/cli/v3 v3.16.0
 	golang.org/x/oauth2 v0.38.0
 	modernc.org/sqlite v1.64.0
 )
